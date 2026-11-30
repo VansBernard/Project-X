@@ -5,9 +5,9 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Navigation;
 using System.Windows.Threading;
 
 namespace DesktopAppFresh
@@ -20,16 +20,13 @@ namespace DesktopAppFresh
         private readonly DispatcherTimer _timer;
         private readonly DispatcherTimer _cancellationTimer;
         private readonly DispatcherTimer _connectivityTimer;
-        private static readonly HttpClient ConnectivityClient = new()
-        {
-            Timeout = TimeSpan.FromSeconds(4)
-        };
         private long _totalSeconds;
         private bool _lockWindowShown;
         private bool _cancellationRequestInProgress;
         private bool _connectivityCheckInProgress;
         private Stopwatch? _countdownStopwatch;
         private long _initialCountdownSeconds;
+        private decimal? _permanentPaymentBalance;
 
         public DashboardWindow(string? deviceId = null, string? contractId = null)
         {
@@ -40,7 +37,7 @@ namespace DesktopAppFresh
             GreetingText.Text = string.IsNullOrWhiteSpace(AuthService.DealerName)
                 ? "Welcome."
                 : $"Welcome, {AuthService.DealerName}.";
-            CurrentDateText.Text = DateTime.Now.ToString("dddd, MMMM d, yyyy", CultureInfo.CurrentCulture);
+            CurrentDateText.Text = AntiTamperingService.GetTrustedUtcNow().ToLocalTime().ToString("dddd, MMMM d, yyyy", CultureInfo.CurrentCulture);
             DeviceNameText.Text = Environment.MachineName;
             OperatingSystemText.Text = System.Runtime.InteropServices.RuntimeInformation.OSDescription.Replace("Microsoft ", string.Empty, StringComparison.OrdinalIgnoreCase);
             DeviceStatusText.Text = "Checking";
@@ -62,12 +59,22 @@ namespace DesktopAppFresh
 
             Loaded += DashboardWindow_Loaded;
             Closing += DashboardWindow_Closing;
+            SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
             ResetCountdownDisplay();
         }
 
         private async void DashboardWindow_Loaded(object sender, RoutedEventArgs e)
         {
+            IsEnabled = false;
             await RefreshConnectivityAsync();
+            if (LocalAccessPolicy.ShouldOpenLockScreen(_deviceId, _contractId, AntiTamperingService.GetTrustedUtcNow()))
+            {
+                AppNavigator.Instance.ShowLock(_deviceId, _contractId);
+                Close();
+                return;
+            }
+
+            IsEnabled = true;
             _connectivityTimer.Start();
             if (PermanentReleaseCache.IsReleased(_deviceId, _contractId))
             {
@@ -98,6 +105,7 @@ namespace DesktopAppFresh
 
         private void DashboardWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
+            SystemEvents.PowerModeChanged -= SystemEvents_PowerModeChanged;
             // Stop timers when closing
             _timer.Stop();
             _cancellationTimer.Stop();
@@ -105,6 +113,31 @@ namespace DesktopAppFresh
 
             // Allow closing without confirmation
             // The app will continue running in the background via AppWatchdog
+        }
+
+        private void SystemEvents_PowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode != PowerModes.Resume)
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(new Action(EnforceLocalAccessPolicy));
+        }
+
+        private void EnforceLocalAccessPolicy()
+        {
+            if (_lockWindowShown || !IsVisible)
+            {
+                return;
+            }
+
+            if (LocalAccessPolicy.ShouldOpenLockScreen(_deviceId, _contractId, AntiTamperingService.GetTrustedUtcNow()))
+            {
+                _lockWindowShown = true;
+                AppNavigator.Instance.ShowLock(_deviceId, _contractId);
+                Close();
+            }
         }
 
         private async void CancellationTimer_Tick(object? sender, EventArgs e)
@@ -116,6 +149,11 @@ namespace DesktopAppFresh
         private async void ConnectivityTimer_Tick(object? sender, EventArgs e)
         {
             await RefreshConnectivityAsync();
+            if (LocalAccessPolicy.ShouldOpenLockScreen(_deviceId, _contractId, AntiTamperingService.GetTrustedUtcNow()))
+            {
+                AppNavigator.Instance.ShowLock(_deviceId, _contractId);
+                Close();
+            }
         }
 
         private async Task RefreshConnectivityAsync()
@@ -130,19 +168,17 @@ namespace DesktopAppFresh
 
             try
             {
-                var connected = NetworkInterface.GetIsNetworkAvailable();
-                if (connected)
+                var networkAvailable = NetworkInterface.GetIsNetworkAvailable();
+                var serverTimeSynchronized = networkAvailable && await AntiTamperingService.TrySynchronizeWithServerAsync();
+                if (serverTimeSynchronized)
                 {
-                    using var response = await ConnectivityClient.GetAsync(
-                        "https://www.msftconnecttest.com/connecttest.txt",
-                        HttpCompletionOption.ResponseHeadersRead);
-                    connected = response.IsSuccessStatusCode;
+                    AntiTamperingService.ValidateAndRecord();
                 }
 
                 SetConnectivityState(
-                    connected ? "Internet connected" : "Internet unavailable",
-                    connected ? "#E6F6EF" : "#FDECEC",
-                    connected ? "#16845A" : "#C93630");
+                    serverTimeSynchronized ? "Internet connected · time verified" : networkAvailable ? "Internet available · server time unavailable" : "Internet unavailable",
+                    serverTimeSynchronized ? "#E6F6EF" : "#FDECEC",
+                    serverTimeSynchronized ? "#16845A" : "#C93630");
             }
             catch
             {
@@ -165,7 +201,7 @@ namespace DesktopAppFresh
 
         private void RefreshCancellationAvailability()
         {
-            var inRecoveryMode = !string.IsNullOrWhiteSpace(_deviceId) && RecoveryCache.FindActive(_deviceId, DateTime.UtcNow) != null;
+            var inRecoveryMode = !string.IsNullOrWhiteSpace(_deviceId) && RecoveryCache.FindActive(_deviceId, AntiTamperingService.GetTrustedUtcNow()) != null;
             if (!inRecoveryMode)
             {
                 CancelPlanBtn.Visibility = Visibility.Collapsed;
@@ -241,7 +277,7 @@ namespace DesktopAppFresh
         private async void CancelPlanBtn_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(_contractId) || _cancellationRequestInProgress) return;
-            if (string.IsNullOrWhiteSpace(_deviceId) || RecoveryCache.FindActive(_deviceId, DateTime.UtcNow) == null)
+            if (string.IsNullOrWhiteSpace(_deviceId) || RecoveryCache.FindActive(_deviceId, AntiTamperingService.GetTrustedUtcNow()) == null)
             {
                 CancelPlanBtn.Visibility = Visibility.Collapsed;
                 CancellationStatusText.Text = "Plan cancellation is only available during the active recovery window.";
@@ -288,6 +324,23 @@ namespace DesktopAppFresh
             {
                 StatusText.Text = "Connecting to backend...";
                 LicenseStatusData? licenseStatus = null;
+
+                if (!string.IsNullOrWhiteSpace(_contractId))
+                {
+                    try
+                    {
+                        var contract = await _apiClient.GetContractAsync(_contractId);
+                        if (contract.RemainingBalance.HasValue)
+                        {
+                            SetPermanentPaymentAmount(contract.RemainingBalance.Value, contract.Currency, isEstimate: false);
+                        }
+                    }
+                    catch
+                    {
+                        // The locally saved contract amounts are shown as an estimate
+                        // when current server balance cannot be retrieved.
+                    }
+                }
 
                 if (!string.IsNullOrWhiteSpace(_deviceId))
                 {
@@ -374,10 +427,17 @@ namespace DesktopAppFresh
             StatusText.Text = "Permanent payment completed. This device has been permanently released.";
             PermanentLicenseAvailabilityText.Text = "Active";
             PermanentLicenseStatusText.Text = "Released";
+            OpenPermanentPaymentBtn.Visibility = Visibility.Collapsed;
         }
 
         private void ApplySnapshotToUi(DashboardSnapshot snapshot)
         {
+            if (snapshot.DevicePrice.HasValue && snapshot.Deposit.HasValue)
+            {
+                var savedBalance = Math.Max(0m, snapshot.DevicePrice.Value - snapshot.Deposit.Value);
+                SetPermanentPaymentAmount(savedBalance, snapshot.Currency, isEstimate: true);
+            }
+
             if (!string.IsNullOrWhiteSpace(snapshot.Model))
             {
                 DeviceNameText.Text = snapshot.Model;
@@ -490,15 +550,32 @@ namespace DesktopAppFresh
         {
             if (!licenseStatus.UnlockAllowed || licenseStatus.License == null)
             {
-                PermanentLicenseAvailabilityText.Text = "Unavailable";
-                PermanentLicenseStatusText.Text = "Not activated";
+                if (_permanentPaymentBalance is > 0m)
+                {
+                    PermanentLicenseAvailabilityText.Text = "Payment required";
+                    PermanentLicenseStatusText.Text = "Awaiting full payment";
+                    StatusText.Text = "No permanent unlock is active yet. Make the full payment shown above; Project X will issue the permanent license after payment is confirmed.";
+                    OpenPermanentPaymentBtn.Visibility = Visibility.Visible;
+                }
+                else if (_permanentPaymentBalance == 0m)
+                {
+                    PermanentLicenseAvailabilityText.Text = "Processing";
+                    PermanentLicenseStatusText.Text = "Payment complete; license pending";
+                    StatusText.Text = "The contract balance is paid. The permanent unlock license is not active yet; reconnect and try again shortly, or contact support if it stays pending.";
+                    OpenPermanentPaymentBtn.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    PermanentLicenseAvailabilityText.Text = "Check required";
+                    PermanentLicenseStatusText.Text = "License status unavailable";
+                    StatusText.Text = "Project X could not confirm the contract balance or license status. Reconnect and try again; contact your dealer if this continues.";
+                    OpenPermanentPaymentBtn.Visibility = Visibility.Visible;
+                }
                 LicenseKeyBox.Text = string.Empty;
                 PermanentLicensePanel.Visibility = Visibility.Collapsed;
-                OpenPermanentPaymentBtn.Visibility = Visibility.Visible;
                 VerifyPermanentBtn.Visibility = Visibility.Visible;
                 VerifyLicenseBtn.Visibility = Visibility.Collapsed;
                 VerifyStatusText.Text = string.Empty;
-                StatusText.Text = "No active unlock license has been issued yet. Enter the valid key when available.";
                 return;
             }
 
@@ -512,7 +589,7 @@ namespace DesktopAppFresh
             if (string.Equals(license.LicenseType, "permanent", StringComparison.OrdinalIgnoreCase))
             {
                 PermanentLicensePanel.Visibility = Visibility.Visible;
-                OpenPermanentPaymentBtn.Visibility = Visibility.Visible;
+                OpenPermanentPaymentBtn.Visibility = Visibility.Collapsed;
                 VerifyPermanentBtn.Visibility = Visibility.Visible;
                 VerifyLicenseBtn.Visibility = Visibility.Collapsed;
                 PermanentLicenseText.Text = license.LicenseKey ?? "N/A";
@@ -521,7 +598,7 @@ namespace DesktopAppFresh
             else
             {
                 PermanentLicensePanel.Visibility = Visibility.Collapsed;
-                OpenPermanentPaymentBtn.Visibility = Visibility.Collapsed;
+                OpenPermanentPaymentBtn.Visibility = Visibility.Visible;
                 VerifyPermanentBtn.Visibility = Visibility.Collapsed;
                 VerifyLicenseBtn.Visibility = Visibility.Visible;
                 StatusText.Text = license.ExpiresAt.HasValue
@@ -531,9 +608,62 @@ namespace DesktopAppFresh
             }
         }
 
+        private void SetPermanentPaymentAmount(decimal amount, string? currency, bool isEstimate)
+        {
+            _permanentPaymentBalance = Math.Max(0m, amount);
+            var currencyCode = string.IsNullOrWhiteSpace(currency) ? "GHS" : currency;
+            if (_permanentPaymentBalance.Value == 0m)
+            {
+                PermanentLicensePriceText.Text = "Paid";
+                return;
+            }
+
+            var estimatePrefix = isEstimate ? "Est. " : string.Empty;
+            PermanentLicensePriceText.Text = $"{estimatePrefix}{currencyCode} {_permanentPaymentBalance.Value:0.00}";
+        }
+
         private async void VerifyPermanentBtn_Click(object sender, RoutedEventArgs e)
         {
             await VerifyLicenseAsync(isPermanent: true);
+        }
+
+        private void OpenPermanentPaymentBtn_Click(object sender, RoutedEventArgs e)
+        {
+            var paymentUrl = AuthService.GetRegistrationSnapshot()?.PaymentUrl;
+            if (!Uri.TryCreate(paymentUrl, UriKind.Absolute, out var paymentUri) ||
+                (paymentUri.Scheme != Uri.UriSchemeHttps && paymentUri.Scheme != Uri.UriSchemeHttp))
+            {
+                MessageBox.Show(
+                    "A full-payment link is not available for this device. Contact your dealer for help.",
+                    "Full payment unavailable",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            var builder = new UriBuilder(paymentUri);
+            var query = builder.Query.TrimStart('?')
+                .Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Where(parameter => !string.Equals(parameter.Split('=', 2)[0], "type", StringComparison.OrdinalIgnoreCase))
+                .Append("type=permanent");
+            builder.Query = string.Join("&", query);
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = builder.Uri.AbsoluteUri,
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+                MessageBox.Show(
+                    "Unable to open the full-payment page. Check that a browser is available, then try again.",
+                    "Unable to open payment",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
 
         private async void VerifyLicenseBtn_Click(object sender, RoutedEventArgs e)
@@ -614,7 +744,7 @@ namespace DesktopAppFresh
 
         private void Timer_Tick(object? sender, EventArgs e)
         {
-            var now = DateTime.UtcNow;
+            var now = AntiTamperingService.GetTrustedUtcNow();
             if (!string.IsNullOrWhiteSpace(_deviceId) && RecoveryCache.FindActive(_deviceId, now) != null)
             {
                 var active = RecoveryCache.FindActive(_deviceId, now);
@@ -642,7 +772,7 @@ namespace DesktopAppFresh
 
             var elapsed = _countdownStopwatch.Elapsed.TotalSeconds;
             var remaining = Math.Max(0, _initialCountdownSeconds - (long)elapsed);
-            var expiryUtc = _initialCountdownSeconds > 0 ? DateTime.UtcNow.AddSeconds(remaining) : (DateTime?)null;
+            var expiryUtc = _initialCountdownSeconds > 0 ? now.AddSeconds(remaining) : (DateTime?)null;
 
             if (ShouldRequestLock(expiryUtc, remaining, false))
             {
@@ -710,6 +840,16 @@ namespace DesktopAppFresh
 
         private void StartCountdownFromSnapshot(DashboardSnapshot snapshot)
         {
+            if (!string.IsNullOrWhiteSpace(_deviceId))
+            {
+                var creditedExpiry = LicenseCache.GetTemporaryAccessUntilUtc(_deviceId, _contractId);
+                if (creditedExpiry.HasValue)
+                {
+                    StartCountdownFromDate(creditedExpiry.Value, "Remaining temporary access credit from accepted vouchers.");
+                    return;
+                }
+            }
+
             if (!snapshot.FirstDueDate.HasValue)
             {
                 ResetCountdownDisplay();
@@ -726,13 +866,14 @@ namespace DesktopAppFresh
                 return false;
             }
 
-            var recovery = RecoveryCache.FindActive(_deviceId, DateTime.UtcNow);
+            var now = AntiTamperingService.GetTrustedUtcNow();
+            var recovery = RecoveryCache.FindActive(_deviceId, now);
             if (recovery == null)
             {
                 return false;
             }
 
-            var remaining = Math.Max(0, (long)(recovery.ActiveUntil - DateTime.UtcNow).TotalSeconds);
+            var remaining = Math.Max(0, (long)(recovery.ActiveUntil - now).TotalSeconds);
             _initialCountdownSeconds = remaining;
             _countdownStopwatch = Stopwatch.StartNew();
             UpdateCountdownDisplay(remaining);
@@ -747,7 +888,7 @@ namespace DesktopAppFresh
 
         private void StartCountdownFromDate(DateTime targetDate, string statusMessage)
         {
-            var remaining = targetDate.ToUniversalTime() - DateTime.UtcNow;
+            var remaining = targetDate.ToUniversalTime() - AntiTamperingService.GetTrustedUtcNow();
             var seconds = (long)Math.Max(0, remaining.TotalSeconds);
             
             _initialCountdownSeconds = seconds;
@@ -799,79 +940,6 @@ namespace DesktopAppFresh
             {
                 LicenseKeyBox.Text = "XXXXXXXXXX";
                 LicenseKeyBox.Foreground = Brushes.Gray;
-            }
-        }
-
-        private void OpenPermanentPaymentBtn_Click(object sender, RoutedEventArgs e)
-        {
-            var baseUrl = AuthService.GetRegistrationSnapshot()?.PaymentUrl;
-            if (string.IsNullOrWhiteSpace(baseUrl))
-            {
-                baseUrl = "https://pay.project-x.com/permanent";
-            }
-            else
-            {
-                // Add permanent license type parameter
-                baseUrl = AppendQueryParam(baseUrl, "type", "permanent");
-            }
-
-            TryOpenBrowser(baseUrl, "Open permanent license payment page");
-        }
-
-        private void MakePaymentBtn_Click(object sender, RoutedEventArgs e)
-        {
-            var baseUrl = AuthService.GetRegistrationSnapshot()?.PaymentUrl;
-            if (string.IsNullOrWhiteSpace(baseUrl))
-            {
-                baseUrl = "https://pay.project-x.com/renew?type=temporary";
-            }
-            else
-            {
-                // Add temporary license type parameter
-                baseUrl = AppendQueryParam(baseUrl, "type", "temporary");
-            }
-
-            TryOpenBrowser(baseUrl, "Open temporary license payment page");
-        }
-
-        private string AppendQueryParam(string url, string paramName, string paramValue)
-        {
-            if (string.IsNullOrWhiteSpace(url)) return url;
-
-            var separator = url.Contains("?") ? "&" : "?";
-            return $"{url}{separator}{paramName}={Uri.EscapeDataString(paramValue)}";
-        }
-
-        private void PaymentLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
-        {
-            var url = e.Uri?.AbsoluteUri;
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                url = "https://pay.project-x.com/permanent?type=permanent";
-            }
-            TryOpenBrowser(url, "Open payment page");
-            e.Handled = true;
-        }
-
-        private void TryOpenBrowser(string url, string actionLabel)
-        {
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                MessageBox.Show("No payment link is available for this device yet.", actionLabel, MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Unable to open the payment page: {ex.Message}", "Navigation Error", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 

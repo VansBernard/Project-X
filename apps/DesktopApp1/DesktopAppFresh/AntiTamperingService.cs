@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
 using System.Threading.Tasks;
 
 namespace DesktopAppFresh
@@ -12,6 +14,7 @@ namespace DesktopAppFresh
     {
         public bool IsValid { get; init; }
         public bool ClockRollbackDetected { get; init; }
+        public bool ClockForwardJumpDetected { get; init; }
         public DateTime CurrentUtc { get; init; }
         public DateTime? LastValidUtc { get; init; }
         public string Message { get; init; } = string.Empty;
@@ -31,42 +34,131 @@ namespace DesktopAppFresh
             "tamper-events.json");
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ProjectXTimeCheckpointEntropy2026");
         private static readonly TimeSpan AllowedBackwardDrift = TimeSpan.FromSeconds(60);
+        private static readonly HttpClient TimeSyncClient = new() { Timeout = TimeSpan.FromSeconds(4) };
+        private static readonly object ClockLock = new();
+        private static bool _clockInitialized;
+        private static bool _clockAnomalyReported;
+        private static DateTime _clockBaseUtc;
+        private static long _clockBaseTimestamp;
+
+        public static DateTime GetTrustedUtcNow()
+        {
+            lock (ClockLock)
+            {
+                if (!_clockInitialized)
+                {
+                    var checkpoint = LoadCheckpoint();
+                    var wallClockUtc = DateTime.UtcNow;
+                    if (checkpoint.HasValue)
+                    {
+                        _clockBaseUtc = wallClockUtc >= checkpoint.Value ? wallClockUtc : checkpoint.Value;
+                    }
+                    else
+                    {
+                        _clockBaseUtc = wallClockUtc;
+                    }
+                    _clockBaseTimestamp = Stopwatch.GetTimestamp();
+                    _clockInitialized = true;
+                    return _clockBaseUtc;
+                }
+
+                return _clockBaseUtc + Stopwatch.GetElapsedTime(_clockBaseTimestamp);
+            }
+        }
+
+        public static async Task<bool> TrySynchronizeWithServerAsync()
+        {
+            try
+            {
+                var endpoint = $"{AuthService.BaseUrl.TrimEnd('/')}/health";
+                using var response = await TimeSyncClient.GetAsync(endpoint);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return false;
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                using var document = await JsonDocument.ParseAsync(stream);
+                if (!document.RootElement.TryGetProperty("data", out var data)
+                    || !data.TryGetProperty("serverTime", out var serverTimeElement)
+                    || serverTimeElement.ValueKind != JsonValueKind.String
+                    || !DateTime.TryParse(
+                        serverTimeElement.GetString(),
+                        null,
+                        System.Globalization.DateTimeStyles.RoundtripKind,
+                        out var serverTime))
+                {
+                    return false;
+                }
+
+                var trustedServerTime = serverTime.ToUniversalTime();
+                lock (ClockLock)
+                {
+                    _clockBaseUtc = trustedServerTime;
+                    _clockBaseTimestamp = Stopwatch.GetTimestamp();
+                    _clockInitialized = true;
+                }
+
+                return SaveCheckpoint(trustedServerTime);
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         public static TimeValidationResult ValidateAndRecord()
         {
-            var now = DateTime.UtcNow;
+            var wallClockUtc = DateTime.UtcNow;
             var lastValid = LoadCheckpoint();
+            var trustedNow = GetTrustedUtcNow();
+            var rollbackDetected = lastValid.HasValue && wallClockUtc < lastValid.Value - AllowedBackwardDrift;
+            var forwardJumpDetected = lastValid.HasValue && wallClockUtc > trustedNow + AllowedBackwardDrift;
+            var clockAnomalyDetected = rollbackDetected || forwardJumpDetected;
+            var queueClockAnomalyEvent = false;
 
-            if (lastValid.HasValue && now < lastValid.Value - AllowedBackwardDrift)
+            if (clockAnomalyDetected)
             {
-                _ = Task.Run(() => QueueTamperEventAsync(
-                    "CLOCK_ROLLBACK_DETECTED",
-                    "The device date and time moved backwards. Correct the system clock before continuing.",
-                    now,
-                    "desktop-device"));
-
-                return new TimeValidationResult
+                lock (ClockLock)
                 {
-                    IsValid = false,
-                    ClockRollbackDetected = true,
-                    CurrentUtc = now,
-                    LastValidUtc = lastValid,
-                    Message = "The device date and time moved backwards. Correct the system clock before continuing."
-                };
+                    if (!_clockAnomalyReported)
+                    {
+                        _clockAnomalyReported = true;
+                        queueClockAnomalyEvent = true;
+                    }
+                }
+            }
+            else
+            {
+                lock (ClockLock)
+                {
+                    _clockAnomalyReported = false;
+                }
             }
 
-            if (!SaveCheckpoint(now))
+            if (queueClockAnomalyEvent)
+            {
+                _ = Task.Run(() => QueueTamperEventAsync(
+                    rollbackDetected ? "CLOCK_ROLLBACK_DETECTED" : "CLOCK_FORWARD_JUMP_DETECTED",
+                    "The device clock changed unexpectedly. Project X is using its monotonic trusted time until server time can be checked.",
+                    trustedNow,
+                    "desktop-device"));
+            }
+
+            if (!SaveCheckpoint(trustedNow))
             {
                 _ = Task.Run(() => QueueTamperEventAsync(
                     "TIME_CHECKPOINT_WRITE_FAILED",
                     "The device time security record could not be saved.",
-                    now,
+                    trustedNow,
                     "desktop-device"));
 
                 return new TimeValidationResult
                 {
                     IsValid = false,
-                    CurrentUtc = now,
+                    ClockRollbackDetected = rollbackDetected,
+                    ClockForwardJumpDetected = forwardJumpDetected,
+                    CurrentUtc = trustedNow,
                     LastValidUtc = lastValid,
                     Message = "The device time security record could not be saved."
                 };
@@ -75,9 +167,13 @@ namespace DesktopAppFresh
             return new TimeValidationResult
             {
                 IsValid = true,
-                CurrentUtc = now,
+                ClockRollbackDetected = rollbackDetected,
+                ClockForwardJumpDetected = forwardJumpDetected,
+                CurrentUtc = trustedNow,
                 LastValidUtc = lastValid,
-                Message = "Device time validated."
+                Message = clockAnomalyDetected
+                    ? "The device clock changed unexpectedly. Using trusted time until the server can be reached."
+                    : "Device time validated."
             };
         }
 

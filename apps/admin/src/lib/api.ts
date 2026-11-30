@@ -393,7 +393,10 @@ export interface LicensePayload {
   deviceId: string;
   contractId: string;
   issuedAt: string;
+  payloadVersion?: 2;
   expiresAt?: string;
+  sequenceNumber?: number;
+  durationDays?: number;
   licenseType?: 'temporary' | 'permanent';
   keyId: string;
   algorithm: 'RSA-SHA256';
@@ -429,6 +432,7 @@ export interface LicenseDetail {
   };
   contract?: {
     id: string;
+    contractNumber?: string;
     status?: string | null;
   };
 }

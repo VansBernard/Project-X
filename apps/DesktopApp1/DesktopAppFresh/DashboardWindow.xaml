@@ -209,7 +209,8 @@
                             <Button x:Name="OpenPermanentPaymentBtn"
                                     Style="{StaticResource DashboardButton}"
                                     Height="40"
-                                    Content="Make payment"
+                                    Margin="0,8,0,0"
+                                    Content="Make Full payment"
                                     Click="OpenPermanentPaymentBtn_Click"/>
 
                             <Grid Margin="0,10,0,0">

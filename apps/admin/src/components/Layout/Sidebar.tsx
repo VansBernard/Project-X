@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { DashboardIcon, RouterIcon, UsersIcon, PaymentsIcon, SettingsIcon, LogoutIcon, TrendingUpIcon } from '../Icons';
 import { useAuth } from '../../context/AuthContext';
 import { apiClient, type DeviceListItem } from '../../lib/api';
+import { canViewCadenLicensesReadOnly } from '../../lib/licenseAccess';
 
 interface NavLink {
   path: string;
@@ -57,11 +58,14 @@ export const Sidebar: React.FC = () => {
     return now - createdAt <= 24 * 60 * 60 * 1000;
   }).length;
 
-  const navLinks: NavLink[] = user?.roleName === 'Super Admin'
+  const isSuperAdmin = user?.roleName === 'Super Admin';
+  const navLinks: NavLink[] = isSuperAdmin
     ? [dealerNavLinks[0], superAdminNavLink, ...dealerNavLinks.slice(1),
       { path: '/contracts', label: 'Contracts', icon: <TrendingUpIcon size={20} /> },
       { path: '/licenses', label: 'Licenses', icon: <TrendingUpIcon size={20} /> }]
-    : dealerNavLinks;
+    : canViewCadenLicensesReadOnly(user)
+      ? [...dealerNavLinks, { path: '/licenses', label: 'Licenses (read-only)', icon: <TrendingUpIcon size={20} /> }]
+      : dealerNavLinks;
 
   const visibleNavLinks = navLinks.map((link) => {
     if (link.path === '/devices') {

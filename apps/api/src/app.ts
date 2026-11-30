@@ -40,7 +40,7 @@ export function createApp() {
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/api/v1/health", (_req, res) => {
-    res.status(200).json({ data: { status: "ok" } });
+    res.status(200).json({ data: { status: "ok", serverTime: new Date().toISOString() } });
   });
 
   app.use("/api/v1/auth", authRouter);

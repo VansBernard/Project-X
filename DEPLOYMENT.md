@@ -60,11 +60,16 @@ PAYSTACK_SECRET_KEY=sk_live_xxxxx
 PAYSTACK_PUBLIC_KEY=pk_live_xxxxx
 LICENSE_PRIVATE_KEY_PEM_BASE64=<your-key>
 LICENSE_PUBLIC_KEY_PEM=<your-key>
-SMTP_HOST=<your-smtp>
-SMTP_PORT=587
-SMTP_USER=<your-email>
-SMTP_PASS=<your-password>
+BREVO_API_KEY=<Brevo-transactional-API-key>
+EMAIL_FROM=Project X <no-reply@your-verified-domain.com>
+WEB_ORIGIN=https://your-admin-domain.com
+PAYMENT_PORTAL_BASE_URL=https://your-api-domain.com
+PAYMENT_LINK_SECRET=<random-secret-at-least-32-characters>
 ```
+
+Set `BREVO_API_KEY` and `EMAIL_FROM` on the **project-x-api** Render service, not the static admin service. In Brevo, enable transactional email and verify the sender address/domain used by `EMAIL_FROM` before testing. The API sends through Brevo's transactional email endpoint; SMTP settings are only a local/fallback option and do not replace the production `BREVO_API_KEY` requirement.
+
+After deploying, submit a signup and inspect the API service logs for `[DEALER_SIGNUP_EMAIL_FAILED]` or `[SIGNUP_OTP_EMAIL_FAILED]`. The logged `Brevo delivery failed (status): ...` detail identifies rejected credentials, an unverified sender, or another provider-side issue. Do not share the API key when requesting help.
 
 ### 4. Configure Supabase PostgreSQL
 

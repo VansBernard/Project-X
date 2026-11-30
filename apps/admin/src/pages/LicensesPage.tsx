@@ -10,7 +10,7 @@ import noDataImg from '../../No data.jpg';
 
 const dateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
-export function LicensesPage() {
+export function LicensesPage({ readOnly = false }: { readOnly?: boolean }) {
   const [license, setLicense] = useState<LicenseDetail | null>(null);
   const [deviceLicense, setDeviceLicense] = useState<LicenseDetail | null>(null);
   const [devices, setDevices] = useState<DeviceListItem[]>([]);
@@ -49,20 +49,22 @@ export function LicensesPage() {
   useEffect(() => {
     let cancelled = false;
 
-    apiClient.listDevices({ take: 100 })
-      .then((response) => {
-        if (!cancelled) {
-          setDevices(response.data);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setDevices([]);
-      });
+    if (!readOnly) {
+      apiClient.listDevices({ take: 100 })
+        .then((response) => {
+          if (!cancelled) {
+            setDevices(response.data);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setDevices([]);
+        });
+    }
 
     loadLicenses();
 
     return () => { cancelled = true; };
-  }, []);
+  }, [readOnly]);
 
   const issueSelectedLicense = async (kind: 'temporary' | 'permanent') => {
     setIssueLoading(true);
@@ -119,15 +121,24 @@ export function LicensesPage() {
   return (
     <>
       <Sidebar />
-      <Header title="Licenses" subtitle="Issue, verify, and inspect device unlock licenses." />
+      <Header
+        title="Licenses"
+        subtitle={readOnly ? 'Read-only license status for the Caden test dealer.' : 'Issue, verify, and inspect device unlock licenses.'}
+      />
       <MainLayout>
         <div className="space-y-6">
-          <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {readOnly ? (
+            <Card className="p-5">
+              <p className="text-sm font-medium text-slate-900">Read-only troubleshooting view</p>
+              <p className="mt-1 text-sm text-slate-600">This page only displays licenses belonging to the signed-in dealer. License issue and verification actions are disabled here.</p>
+            </Card>
+          ) : <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm text-slate-500">Issue licenses for devices and verify payload signatures from the backend.</p>
             </div>
-          </section>
+          </section>}
 
+          {!readOnly ? (
           <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
             <Card className="space-y-6 p-6">
               <div>
@@ -297,11 +308,14 @@ export function LicensesPage() {
               </div>
             </Card>
           </div>
+          ) : null}
 
-          <Card className="p-6">
-            <h2 className="text-lg font-semibold text-slate-900">License operations</h2>
-            <p className="mt-2 text-sm text-slate-600">These actions use the backend license engine and device lookup endpoints.</p>
-          </Card>
+          {!readOnly ? (
+            <Card className="p-6">
+              <h2 className="text-lg font-semibold text-slate-900">License operations</h2>
+              <p className="mt-2 text-sm text-slate-600">These actions use the backend license engine and device lookup endpoints.</p>
+            </Card>
+          ) : null}
 
           <Card className="overflow-hidden">
             <div className="flex flex-col gap-2 p-5 border-b border-slate-200 bg-slate-50 sm:flex-row sm:items-center sm:justify-between">
@@ -316,8 +330,8 @@ export function LicensesPage() {
                 <thead className="bg-white text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-3">License ID</th>
-                    <th className="px-4 py-3">Device</th>
-                    <th className="px-4 py-3">Contract</th>
+                    <th className="px-4 py-3">Device (serial / ID)</th>
+                    <th className="px-4 py-3">Contract (number / ID)</th>
                     <th className="px-4 py-3">Type</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Expires</th>
@@ -349,11 +363,21 @@ export function LicensesPage() {
                     {licenses.map((licenseItem) => (
                       <tr key={licenseItem.id} className="hover:bg-white transition-colors cursor-default">
                         <td className="px-4 py-4 font-medium text-slate-900 break-all">{licenseItem.id}</td>
-                        <td className="px-4 py-4 text-sm text-slate-700">{licenseItem.device?.serialNumber ?? licenseItem.deviceId ?? 'Unknown'}</td>
-                        <td className="px-4 py-4 text-sm text-slate-700">{licenseItem.contract?.id ?? licenseItem.contractId ?? 'N/A'}</td>
+                        <td className="px-4 py-4 text-sm text-slate-700">
+                          <div>{licenseItem.device?.serialNumber ?? 'No serial number'}</div>
+                          <div className="mt-1 break-all text-xs text-slate-500">ID: {licenseItem.deviceId ?? licenseItem.device?.id ?? 'Unknown'}</div>
+                        </td>
+                        <td className="px-4 py-4 text-sm text-slate-700">
+                          <div>{licenseItem.contract?.contractNumber ?? 'No contract number'}</div>
+                          <div className="mt-1 break-all text-xs text-slate-500">ID: {licenseItem.contractId ?? licenseItem.contract?.id ?? 'N/A'}</div>
+                        </td>
                         <td className="px-4 py-4 text-sm text-slate-700 uppercase tracking-wide">{licenseItem.licenseType ?? 'temporary'}</td>
                         <td className="px-4 py-4"><StatusBadge status={licenseItem.status} /></td>
-                        <td className="px-4 py-4 text-sm text-slate-500">{licenseItem.expiresAt ? dateFormatter.format(new Date(licenseItem.expiresAt)) : 'Permanent'}</td>
+                        <td className="px-4 py-4 text-sm text-slate-500">
+                          {licenseItem.licenseType === 'temporary'
+                            ? `${licenseItem.signedPayload?.sequenceNumber ? `Voucher ${licenseItem.signedPayload.sequenceNumber} · ` : ''}${licenseItem.signedPayload?.durationDays ?? 'Temporary'} days`
+                            : licenseItem.expiresAt ? dateFormatter.format(new Date(licenseItem.expiresAt)) : 'Permanent'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

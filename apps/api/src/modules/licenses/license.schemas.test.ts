@@ -63,6 +63,19 @@ test("issueLicenseSchema supports temporary and permanent license kinds", () => 
   assert.equal(permanent.expiresAt, undefined);
 });
 
+test("issueLicenseSchema accepts sequenced day-credit vouchers without an absolute expiry", () => {
+  const voucher = issueLicenseSchema.parse({
+    deviceId: "11111111-1111-1111-1111-111111111111",
+    contractId: "22222222-2222-2222-2222-222222222222",
+    licenseType: "temporary",
+    sequenceNumber: 1,
+    durationDays: 7
+  });
+  assert.equal(voucher.sequenceNumber, 1);
+  assert.equal(voucher.durationDays, 7);
+  assert.equal(voucher.expiresAt, undefined);
+});
+
 test("verificationService enforces temporary expiry and allows permanent lifetime licenses", () => {
   const now = Date.now();
 
@@ -103,4 +116,23 @@ test("verificationService enforces temporary expiry and allows permanent lifetim
   const permanentResult = licenseVerificationService.verify(permanent, permanentSignature);
   assert.equal(permanentResult.valid, true);
   assert.equal(permanentResult.licenseType, "permanent");
+});
+
+test("verificationService accepts a signed temporary credit voucher without a fixed calendar expiry", () => {
+  const payload = {
+    licenseId: "d3d4d0d6-7f8c-4e3d-bda6-0d37cc0c4a0f",
+    deviceId: "11111111-1111-1111-1111-111111111111",
+    contractId: "22222222-2222-2222-2222-222222222222",
+    issuedAt: new Date(Date.now() - 60_000).toISOString(),
+    licenseType: "temporary" as const,
+    keyId: "default",
+    algorithm: "RSA-SHA256" as const,
+    sequenceNumber: 1,
+    durationDays: 7
+  };
+  const signature = licenseSigningService.sign(payload);
+  const result = licenseVerificationService.verify(payload, signature);
+  assert.equal(result.valid, true);
+  assert.equal(result.sequenceNumber, 1);
+  assert.equal(result.durationDays, 7);
 });

@@ -72,6 +72,14 @@ const envSchema = z.object({
   }
 
   if (value.NODE_ENV === "production") {
+    if (!value.BREVO_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["BREVO_API_KEY"],
+        message: "BREVO_API_KEY is required in production for email delivery."
+      });
+    }
+
     const hasLocalOrigin = value.WEB_ORIGIN.some((origin) => /localhost|127\.0\.0\.1/.test(new URL(origin).hostname));
     if (hasLocalOrigin) {
       ctx.addIssue({
@@ -115,7 +123,7 @@ const envSchema = z.object({
   }
 
   const hasSmtp = Boolean(value.SMTP_HOST && value.SMTP_USER && value.SMTP_PASS);
-  if (value.NODE_ENV !== "test" && !hasSmtp && !value.BREVO_API_KEY) {
+  if (value.NODE_ENV !== "test" && value.NODE_ENV !== "production" && !hasSmtp && !value.BREVO_API_KEY) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["SMTP_HOST"],

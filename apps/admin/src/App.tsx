@@ -21,11 +21,22 @@ import { SettingsPage } from './pages/SettingsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { SignupPage } from './pages/SignupPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
+import { canViewCadenLicensesReadOnly } from './lib/licenseAccess';
 
 function SuperAdminRoute({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
 
   return user?.roleName === 'Super Admin' ? <>{children}</> : <Navigate to="/dashboard" replace />;
+}
+
+function LicensesRoute() {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.roleName === 'Super Admin';
+  const isCadenReadOnlyViewer = canViewCadenLicensesReadOnly(user);
+
+  return isSuperAdmin || isCadenReadOnlyViewer
+    ? <LicensesPage readOnly={!isSuperAdmin} />
+    : <Navigate to="/dashboard" replace />;
 }
 
 function AppRoutes() {
@@ -56,7 +67,7 @@ function AppRoutes() {
       <Route path="/customers/:customerId" element={<ProtectedRoute><CustomerDetailPage /></ProtectedRoute>} />
       <Route path="/contracts" element={<ProtectedRoute><ContractsPage /></ProtectedRoute>} />
       <Route path="/contracts/:contractId" element={<ProtectedRoute><ContractDetailPage /></ProtectedRoute>} />
-      <Route path="/licenses" element={<ProtectedRoute><LicensesPage /></ProtectedRoute>} />
+      <Route path="/licenses" element={<ProtectedRoute><LicensesRoute /></ProtectedRoute>} />
       <Route path="/devices" element={<ProtectedRoute><DevicesPage /></ProtectedRoute>} />
       <Route path="/devices/:deviceId" element={<ProtectedRoute><DeviceDetailPage /></ProtectedRoute>} />
       <Route path="/payments" element={<ProtectedRoute><PaymentsPage /></ProtectedRoute>} />

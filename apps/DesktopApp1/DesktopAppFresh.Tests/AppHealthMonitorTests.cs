@@ -34,9 +34,12 @@ namespace DesktopAppFresh.Tests
                 throw new InvalidOperationException("Recovery-mode countdown should not trigger the lock screen while the recovery window is active.");
             }
 
-            if (DesktopAppFresh.AppWatchdog.IsAutoStartEnabled())
+            var startupWasEnabled = DesktopAppFresh.AppWatchdog.IsAutoStartEnabled();
+            var registeredForOrdinaryStartup = DesktopAppFresh.AppWatchdog.EnsureRegisteredForStartup();
+            var startupIsEnabled = DesktopAppFresh.AppWatchdog.IsAutoStartEnabled();
+            if (registeredForOrdinaryStartup || startupWasEnabled != startupIsEnabled)
             {
-                throw new InvalidOperationException("Desktop startup should be disabled by default to prevent reboot loops.");
+                throw new InvalidOperationException("Ordinary desktop startup registration must remain disabled and must not alter the current Windows startup entry.");
             }
 
             Console.WriteLine("APP_HEALTH_MONITOR_TESTS_OK");

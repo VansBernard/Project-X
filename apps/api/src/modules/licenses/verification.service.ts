@@ -38,7 +38,10 @@ export const licenseVerificationService = {
     const issuedAt = new Date(payload.issuedAt).getTime();
     const expiresAt = payload.expiresAt ? new Date(payload.expiresAt).getTime() : undefined;
     const hasExpiry = expiresAt !== undefined && Number.isFinite(expiresAt);
-    const notExpired = hasExpiry ? expiresAt > now : payload.licenseType === "permanent";
+    const sequencedCredit = payload.licenseType === "temporary"
+      && Number.isInteger(payload.sequenceNumber) && (payload.sequenceNumber ?? 0) > 0
+      && Number.isInteger(payload.durationDays) && (payload.durationDays ?? 0) > 0;
+    const notExpired = hasExpiry ? expiresAt > now : payload.licenseType === "permanent" || sequencedCredit;
     const issued = Number.isFinite(issuedAt) && issuedAt <= now;
 
     return {
@@ -49,7 +52,9 @@ export const licenseVerificationService = {
       deviceId: payload.deviceId,
       contractId: payload.contractId,
       expiresAt: payload.expiresAt ?? null,
-      licenseType: payload.licenseType
+      licenseType: payload.licenseType,
+      sequenceNumber: payload.sequenceNumber ?? null,
+      durationDays: payload.durationDays ?? null
     };
   }
 };

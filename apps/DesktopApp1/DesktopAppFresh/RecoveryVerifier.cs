@@ -21,8 +21,31 @@ namespace DesktopAppFresh
 
     public static class RecoveryVerifier
     {
-        private static readonly string PublicKeyBase64 =
-            Environment.GetEnvironmentVariable("PROJECTX_RECOVERY_PUBLIC_KEY_BASE64") ?? string.Empty;
+        public const int ApprovedRecoveryDurationHours = 36;
+        private static readonly string PublicKeyBase64 = LoadPublicKeyBase64();
+
+        private static string LoadPublicKeyBase64()
+        {
+#if DEBUG
+            var developmentKey = Environment.GetEnvironmentVariable("PROJECTX_RECOVERY_PUBLIC_KEY_BASE64");
+            if (!string.IsNullOrWhiteSpace(developmentKey))
+            {
+                return developmentKey.Trim();
+            }
+#endif
+
+            try
+            {
+                var keyPath = System.IO.Path.Combine(AppContext.BaseDirectory, "recovery-public-key.txt");
+                return System.IO.File.Exists(keyPath)
+                    ? System.IO.File.ReadAllText(keyPath).Trim()
+                    : string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
 
         public static string GetRecoveryId(string deviceId)
         {
@@ -38,7 +61,7 @@ namespace DesktopAppFresh
                 var parts = authorization.Trim().Split('.', 2);
                 if (parts.Length != 2) return Invalid(result, "Recovery authorization format is invalid.");
 
-                using var payloadDocument = JsonDocument.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(parts[0])));
+                using var payloadDocument = JsonDocument.Parse(Encoding.UTF8.GetString(DecodeBase64Url(parts[0])));
                 var payload = payloadDocument.RootElement;
                 result.AuthorizationId = payload.GetProperty("authorizationId").GetString() ?? string.Empty;
                 result.IssuedAt = DateTime.Parse(payload.GetProperty("issuedAt").GetString()!).ToUniversalTime();
@@ -46,6 +69,14 @@ namespace DesktopAppFresh
 
                 if (!string.Equals(payload.GetProperty("authorizationType").GetString(), "temporary_recovery", StringComparison.Ordinal))
                     return Invalid(result, "This is not a recovery authorization.");
+
+                if (!payload.TryGetProperty("recoveryDurationHours", out var durationElement)
+                    || durationElement.ValueKind != JsonValueKind.Number
+                    || !durationElement.TryGetInt32(out var durationHours)
+                    || durationHours != ApprovedRecoveryDurationHours)
+                {
+                    return Invalid(result, "This recovery authorization has an unsupported recovery period.");
+                }
 
                 var deviceId = payload.GetProperty("deviceId").GetString();
                 var challenge = payload.GetProperty("challenge").GetString();
@@ -62,7 +93,8 @@ namespace DesktopAppFresh
                     HashAlgorithmName.SHA256,
                     RSASignaturePadding.Pkcs1);
                 result.SignatureValid = signatureValid;
-                result.NotExpired = result.AuthorizationExpiresAt > DateTime.UtcNow && result.IssuedAt <= DateTime.UtcNow;
+                var trustedNow = AntiTamperingService.GetTrustedUtcNow();
+                result.NotExpired = result.AuthorizationExpiresAt > trustedNow && result.IssuedAt <= trustedNow;
                 result.Valid = signatureValid && result.NotExpired;
                 result.Message = result.Valid ? "Recovery authorization verified." : "Recovery authorization is invalid or expired.";
                 return result;
@@ -80,6 +112,38 @@ namespace DesktopAppFresh
             return result;
         }
 
+        private static byte[] DecodeBase64Url(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new FormatException("Recovery payload is empty.");
+            }
+
+            var base64 = value.Replace('-', '+').Replace('_', '/');
+            var paddingStart = base64.IndexOf('=');
+            if (paddingStart >= 0)
+            {
+                if (base64.Skip(paddingStart).Any(character => character != '='))
+                {
+                    throw new FormatException("Recovery payload has invalid Base64URL padding.");
+                }
+
+                base64 = base64[..paddingStart];
+            }
+
+            var remainder = base64.Length % 4;
+            if (remainder == 1)
+            {
+                throw new FormatException("Recovery payload has an invalid Base64URL length.");
+            }
+
+            if (remainder > 0)
+            {
+                base64 += new string('=', 4 - remainder);
+            }
+
+            return Convert.FromBase64String(base64);
+        }
         private static string CanonicalJson(JsonElement value)
         {
             return value.ValueKind switch

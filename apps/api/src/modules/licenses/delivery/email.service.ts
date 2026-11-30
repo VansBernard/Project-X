@@ -16,6 +16,8 @@ type SendLicenseEmailInput = {
   expirationDate: string;
   licenseKey: string;
   licenseType: "temporary" | "permanent";
+  sequenceNumber?: number;
+  durationDays?: number;
   deliveryMessage?: string;
 };
 
@@ -45,6 +47,12 @@ type SendSignupOtpEmailInput = {
   to: string;
   dealerName: string;
   otpCode: string;
+  expiresInMinutes: number;
+};
+
+type SendPasswordResetEmailInput = {
+  to: string;
+  resetUrl: string;
   expiresInMinutes: number;
 };
 
@@ -89,7 +97,7 @@ async function sendEmail(input: { to: string; subject: string; text: string; htm
   const smtpUser = env.SMTP_USER;
   const smtpPass = env.SMTP_PASS;
 
-  if (smtpHost && smtpUser && smtpPass) {
+  if (!env.BREVO_API_KEY && smtpHost && smtpUser && smtpPass) {
     const transporter = nodemailer.createTransport({
       host: smtpHost,
       port: env.SMTP_PORT,
@@ -308,6 +316,30 @@ export const emailService = {
         </div>
       </div>
     `;
+    return sendEmail({ to: input.to, subject, text, html });
+  },
+
+  async sendPasswordResetEmail(input: SendPasswordResetEmailInput) {
+    const subject = "Reset your Project X password";
+    const text = [
+      "A password reset was requested for your Project X account.",
+      "",
+      `Reset your password: ${input.resetUrl}`,
+      `This link expires in ${input.expiresInMinutes} minutes and can only be used once.`,
+      "",
+      "If you did not request this reset, you can ignore this email."
+    ].join("\n");
+
+    const html = brandEmailHtml({
+      title: "Reset your password",
+      intro: "A password reset was requested for your Project X account.",
+      bodyRows: [
+        { label: "Action", value: `<a href="${input.resetUrl}" style="color: #0b5ed7; text-decoration: none; font-weight: 700;">Reset password</a>` },
+        { label: "Expires", value: `${input.expiresInMinutes} minutes` }
+      ],
+      footer: "If you did not request this reset, you can ignore this email."
+    });
+
     return sendEmail({ to: input.to, subject, text, html });
   },
 

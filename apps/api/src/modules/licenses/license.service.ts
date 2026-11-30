@@ -27,10 +27,17 @@ function payloadFromRecord(record: {
   signatureAlgorithm: string;
   licenseKey: string;
   signedPayload?: unknown;
-  licenseType?: "temporary" | "permanent" | null;
+  licenseType?: string | null;
+  sequenceNumber?: number;
+  durationDays?: number;
 }): LicensePayload {
   if (!record.contractId || !record.issuedAt) {
     throw new AppError(500, "INVALID_LICENSE_RECORD", "License record is missing required signed fields.");
+  }
+
+  const licenseType = record.licenseType ?? "temporary";
+  if (licenseType !== "temporary" && licenseType !== "permanent") {
+    throw new AppError(500, "INVALID_LICENSE_RECORD", "License record has an unsupported license type.");
   }
 
   const storedKeyHash =
@@ -43,28 +50,48 @@ function payloadFromRecord(record: {
       && typeof (record.signedPayload as Record<string, unknown>).hardwareFingerprint === "string"
       ? (record.signedPayload as Record<string, string>).hardwareFingerprint
       : undefined;
+  // Pre-provisioned licenses are signed during registration and activated only
+  // after payment. Their signed issue time must remain the timestamp covered by
+  // the signature, even if older activation code changed the database column.
+  const storedIssuedAt =
+    record.signedPayload && typeof record.signedPayload === "object" && !Array.isArray(record.signedPayload)
+      && typeof (record.signedPayload as Record<string, unknown>).issuedAt === "string"
+      ? (record.signedPayload as Record<string, string>).issuedAt
+      : undefined;
+  const signedFields = record.signedPayload && typeof record.signedPayload === "object" && !Array.isArray(record.signedPayload)
+    ? record.signedPayload as Record<string, unknown>
+    : {};
+  const sequenceNumber = typeof signedFields.sequenceNumber === "number" ? signedFields.sequenceNumber : record.sequenceNumber;
+  const durationDays = typeof signedFields.durationDays === "number" ? signedFields.durationDays : record.durationDays;
+  const storedExpiresAt = typeof signedFields.expiresAt === "string" ? signedFields.expiresAt : record.expiresAt?.toISOString();
+  const payloadVersion = signedFields.payloadVersion === 2 ? 2 : undefined;
 
   return {
     licenseId: record.id,
     deviceId: record.deviceId,
     contractId: record.contractId,
-    issuedAt: record.issuedAt.toISOString(),
-    expiresAt: record.expiresAt?.toISOString(),
-    licenseType: record.licenseType ?? "temporary",
+    issuedAt: storedIssuedAt ?? record.issuedAt.toISOString(),
+    ...(payloadVersion === 2 ? { payloadVersion } : {}),
+    ...(payloadVersion === 2
+      ? (storedExpiresAt ? { expiresAt: storedExpiresAt } : {})
+      : { expiresAt: storedExpiresAt }),
+    licenseType,
     keyId: record.keyId,
     algorithm: "RSA-SHA256",
     ...(storedHardwareFingerprint ? { hardwareFingerprint: storedHardwareFingerprint } : {}),
-    ...(storedKeyHash ? { licenseKeyHash: storedKeyHash } : {})
+    ...(storedKeyHash ? { licenseKeyHash: storedKeyHash } : {}),
+    ...(sequenceNumber ? { sequenceNumber } : {}),
+    ...(durationDays ? { durationDays } : {})
   };
 }
 
 export const licenseService = {
   async issue(dealerId: string, input: IssueLicenseInput) {
     if (input.licenseType === "temporary") {
-      if (!input.expiresAt) {
-        throw new AppError(400, "INVALID_LICENSE_EXPIRATION", "Temporary licenses require an expiration timestamp.");
+      if (!input.expiresAt && (!input.sequenceNumber || !input.durationDays)) {
+        throw new AppError(400, "INVALID_LICENSE_CREDIT", "Temporary licenses require an expiration or a sequenced credit duration.");
       }
-      assertFutureDate(input.expiresAt);
+      if (input.expiresAt) assertFutureDate(input.expiresAt);
     } else if (input.expiresAt) {
       assertFutureDate(input.expiresAt);
     }
@@ -151,12 +178,15 @@ export const licenseService = {
       deviceId: input.deviceId,
       contractId: input.contractId,
       issuedAt: issuedAt.toISOString(),
-      expiresAt: input.expiresAt?.toISOString(),
+      payloadVersion: 2,
+      ...(input.expiresAt ? { expiresAt: input.expiresAt.toISOString() } : {}),
       licenseType: input.licenseType,
       keyId: env.LICENSE_KEY_ID,
       algorithm: "RSA-SHA256",
       hardwareFingerprint: contract.device.hardwareFingerprint,
-      licenseKeyHash: licenseKeyHash(license.licenseKey)
+      licenseKeyHash: licenseKeyHash(license.licenseKey),
+      ...(input.sequenceNumber ? { sequenceNumber: input.sequenceNumber } : {}),
+      ...(input.durationDays ? { durationDays: input.durationDays } : {})
     };
     const signature = licenseSigningService.sign(payload);
 
@@ -183,7 +213,7 @@ export const licenseService = {
         status: LicenseStatus.active,
         deletedAt: null,
         OR: [
-          { licenseType: "temporary", expiresAt: { gt: new Date() } },
+          { licenseType: "temporary", OR: [{ expiresAt: { gt: new Date() } }, { expiresAt: null }] },
           { licenseType: "permanent" }
         ]
       },
@@ -288,7 +318,7 @@ export const licenseService = {
         status: LicenseStatus.active,
         deletedAt: null,
         OR: [
-          { licenseType: "temporary", expiresAt: { gt: new Date() } },
+          { licenseType: "temporary", OR: [{ expiresAt: { gt: new Date() } }, { expiresAt: null }] },
           { licenseType: "permanent" }
         ]
       },
@@ -299,6 +329,8 @@ export const licenseService = {
     // while an active temporary payment voucher is available.
     licenses.sort((left, right) =>
       (left.licenseType === "temporary" ? 0 : 1) - (right.licenseType === "temporary" ? 0 : 1)
+      || (right.licenseType === "temporary" ? Number((right.signedPayload as Record<string, unknown> | null)?.sequenceNumber ?? 0) : 0)
+        - (left.licenseType === "temporary" ? Number((left.signedPayload as Record<string, unknown> | null)?.sequenceNumber ?? 0) : 0)
     );
 
     for (const license of licenses) {

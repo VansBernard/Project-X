@@ -28,6 +28,7 @@
     "db:studio": "npm --workspace apps/api run prisma:studio",
     "generate:jwt": "node scripts/generate-jwt-keys.js",
     "generate:rsa": "node scripts/generate-rsa-keys.js",
+    "generate:recovery-keys": "node scripts/generate-recovery-keys.js",
     "generate:all": "npm run generate:jwt && npm run generate:rsa",
     "check": "npm run db:validate && npm run build:api && npm run build:admin",
     "clean": "node -e \"const fs=require('fs'); for (const p of ['node_modules','apps/api/node_modules','apps/api/dist','coverage']) fs.rmSync(p,{recursive:true,force:true});\""

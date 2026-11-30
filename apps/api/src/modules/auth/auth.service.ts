@@ -294,7 +294,7 @@ export const authService = {
     }
 
     const token = generateOpaqueToken();
-    await prisma.authToken.create({
+    const authToken = await prisma.authToken.create({
       data: {
         dealerId: user.dealerId,
         userId: user.id,
@@ -303,6 +303,23 @@ export const authService = {
         expiresAt: addMinutes(new Date(), env.PASSWORD_RESET_TTL_MINUTES)
       }
     });
+
+    try {
+      await emailService.sendPasswordResetEmail({
+        to: user.email,
+        resetUrl: `${env.WEB_ORIGIN[0]}/reset-password?token=${encodeURIComponent(token)}`,
+        expiresInMinutes: env.PASSWORD_RESET_TTL_MINUTES
+      });
+    } catch (error) {
+      console.error("[PASSWORD_RESET_EMAIL_FAILED]", {
+        userId: user.id,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      await prisma.authToken.updateMany({
+        where: { id: authToken.id, usedAt: null },
+        data: { deletedAt: new Date() }
+      });
+    }
 
     return {
       issued: true,

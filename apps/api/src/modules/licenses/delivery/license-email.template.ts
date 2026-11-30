@@ -5,6 +5,8 @@ type LicenseEmailInput = {
   expirationDate: string;
   licenseKey: string;
   licenseType: "temporary" | "permanent";
+  sequenceNumber?: number;
+  durationDays?: number;
   deliveryMessage?: string;
 };
 
@@ -33,6 +35,9 @@ export function licenseEmailText(input: LicenseEmailInput) {
     : "Your temporary recovery license has been generated after a successful payment.");
 
   const licenseTypeLabel = input.licenseType === "permanent" ? "Permanent access" : "Temporary access";
+  const accessPeriod = input.licenseType === "temporary" && input.durationDays
+    ? `${input.durationDays} days added to your remaining access when this voucher is accepted`
+    : input.expirationDate;
 
   return [
     `Hello ${input.customerName},`,
@@ -40,11 +45,12 @@ export function licenseEmailText(input: LicenseEmailInput) {
     licenseMessage,
     "",
     `License Type: ${licenseTypeLabel}`,
-    `Access Period: ${input.expirationDate}`,
+    ...(input.sequenceNumber ? [`Voucher number: ${input.sequenceNumber}`] : []),
+    `Access Period: ${accessPeriod}`,
     `Customer Name: ${input.customerName}`,
     `Device Information: ${input.deviceInformation}`,
     `Payment Information: ${input.paymentInformation}`,
-    `Expiration Date: ${input.expirationDate}`,
+    ...(input.licenseType === "temporary" && input.durationDays ? [] : [`Expiration Date: ${input.expirationDate}`]),
     `License Key: ${formatLicenseKey(input.licenseKey)}`,
     "",
     "Keep this license key safe. It is tied to your assigned device and contract."
@@ -54,7 +60,11 @@ export function licenseEmailText(input: LicenseEmailInput) {
 export function licenseEmailHtml(input: LicenseEmailInput) {
   const licenseKey = formatLicenseKey(input.licenseKey);
   const licenseTypeLabel = input.licenseType === "permanent" ? "Permanent license" : "Temporary license";
-  const accessPeriod = input.licenseType === "permanent" ? "Lifetime access" : `Access until ${input.expirationDate}`;
+  const accessPeriod = input.licenseType === "permanent"
+    ? "Lifetime access"
+    : input.durationDays
+      ? `${input.durationDays} days added to remaining access when accepted`
+      : `Access until ${input.expirationDate}`;
   const safe = {
     customerName: escapeHtml(input.customerName),
     deviceInformation: escapeHtml(input.deviceInformation),
@@ -100,6 +110,7 @@ export function licenseEmailHtml(input: LicenseEmailInput) {
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; font-weight: 700; color: #1f2937;">Access period</td>
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; color: #374151;">${safe.accessPeriod}</td>
           </tr>
+          ${input.sequenceNumber ? `<tr><td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; font-weight: 700; color: #1f2937;">Voucher number</td><td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; color: #374151;">${input.sequenceNumber} (use vouchers in order)</td></tr>` : ""}
           <tr>
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; font-weight: 700; color: #1f2937;">Device</td>
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; color: #374151;">${safe.deviceInformation}</td>
@@ -108,10 +119,10 @@ export function licenseEmailHtml(input: LicenseEmailInput) {
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; font-weight: 700; color: #1f2937;">Payment</td>
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; color: #374151;">${safe.paymentInformation}</td>
           </tr>
-          <tr>
+          ${input.licenseType === "temporary" && input.durationDays ? "" : `<tr>
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; font-weight: 700; color: #1f2937;">Expiry</td>
             <td style="padding: 12px 14px; border-bottom: 1px solid #e5e7eb; color: #374151;">${safe.expirationDate}</td>
-          </tr>
+          </tr>`}
           <tr>
             <td style="padding: 14px 14px 18px; font-weight: 700; color: #1f2937; vertical-align: top;">License key</td>
             <td style="padding: 14px 14px 18px; color: #111827;">

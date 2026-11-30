@@ -84,13 +84,6 @@ namespace DesktopAppFresh
 
         private async void LoginBtn_Click(object sender, RoutedEventArgs e)
         {
-            var timeValidation = AntiTamperingService.ValidateAndRecord();
-            if (!timeValidation.IsValid)
-            {
-                AppNavigator.Instance.ShowTimeCorrection(timeValidation.Message);
-                return;
-            }
-
             if (string.IsNullOrWhiteSpace(UsernameTextBox.Text) ||
                 !Regex.IsMatch(EmailTextBox.Text.Trim(), @"^[^@\s]+@[^@\s]+\.[^@\s]+$") ||
                 string.IsNullOrWhiteSpace(PasswordInput.Password))

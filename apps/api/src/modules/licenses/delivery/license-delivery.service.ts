@@ -24,7 +24,7 @@ function paymentInformation(payment: { amount: unknown; currency: string; provid
   return `${payment.currency} ${payment.amount} - Ref: ${payment.providerReference}`;
 }
 
-function licenseExpiration(payment: {
+function creditDurationDays(payment: {
   contract: { metadata: unknown } | null;
 }) {
   const plan = payment.contract?.metadata && typeof payment.contract.metadata === "object" && !Array.isArray(payment.contract.metadata)
@@ -32,9 +32,7 @@ function licenseExpiration(payment: {
     : undefined;
   const validityDays = plan === "weekly" ? 7 : plan === "yearly" ? 365 : 30;
 
-  // Each successful payment starts a fresh, fixed unlock window. This prevents
-  // a missed payment from inheriting an old future due-date as its expiry.
-  return new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
+  return validityDays;
 }
 
 export const licenseDeliveryService = {
@@ -168,7 +166,7 @@ export const licenseDeliveryService = {
         if (license) {
           license = await prisma.license.update({
             where: { id: license.id },
-            data: { status: "active", issuedAt: new Date() }
+            data: { status: "active" }
           });
         }
       }
@@ -186,38 +184,78 @@ export const licenseDeliveryService = {
           },
           orderBy: { createdAt: "asc" }
         });
-        const now = new Date();
-        const voucher = pendingVouchers.find((candidate) => {
-          const metadata = candidate.metadata;
-          return candidate.expiresAt && candidate.expiresAt > now
-            && metadata && typeof metadata === "object" && !Array.isArray(metadata)
-            && (metadata as Record<string, unknown>).source === "desktop-registration-voucher";
+        pendingVouchers.sort((left, right) => {
+          const leftMetadata = left.metadata && typeof left.metadata === "object" && !Array.isArray(left.metadata) ? left.metadata as Record<string, unknown> : {};
+          const rightMetadata = right.metadata && typeof right.metadata === "object" && !Array.isArray(right.metadata) ? right.metadata as Record<string, unknown> : {};
+          return Number(leftMetadata.sequenceNumber ?? Number.MAX_SAFE_INTEGER) - Number(rightMetadata.sequenceNumber ?? Number.MAX_SAFE_INTEGER);
         });
+        for (const candidate of pendingVouchers) {
+          const metadata = candidate.metadata;
+          if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)
+            || (metadata as Record<string, unknown>).source !== "desktop-registration-voucher") {
+            continue;
+          }
 
-        if (voucher) {
-          license = await prisma.license.update({
-            where: { id: voucher.id },
-            data: { status: "active", issuedAt: new Date() }
+          const claimed = await prisma.license.updateMany({
+            where: { id: candidate.id, status: "pending", deletedAt: null },
+            data: { status: "active" }
           });
+          if (claimed.count === 1) {
+            license = await prisma.license.findFirst({ where: { id: candidate.id, dealerId: job.dealerId, deletedAt: null } });
+            break;
+          }
         }
       }
 
       if (!license) {
-        license = await licenseService.issue(job.dealerId, {
+        let sequenceNumber: number | undefined;
+        let durationDays: number | undefined;
+        if (licenseType === "temporary") {
+          durationDays = creditDurationDays(payment);
+          const existingTemporaryLicenses = await prisma.license.findMany({
+            where: {
+              dealerId: job.dealerId,
               deviceId: payment.contract.deviceId,
               contractId: payment.contract.id,
-              licenseType,
-              expiresAt: licenseType === "temporary" ? licenseExpiration(payment) : undefined,
-              metadata: {
-                source: "successful_payment",
-                paymentId: payment.id,
-                paymentReference: payment.providerReference
-              }
-            });
+              licenseType: "temporary",
+              deletedAt: null
+            },
+            select: { signedPayload: true, metadata: true }
+          });
+          const existingSequences = existingTemporaryLicenses.map((item) => {
+            const signed = item.signedPayload && typeof item.signedPayload === "object" && !Array.isArray(item.signedPayload)
+              ? item.signedPayload as Record<string, unknown>
+              : {};
+            const metadata = item.metadata && typeof item.metadata === "object" && !Array.isArray(item.metadata)
+              ? item.metadata as Record<string, unknown>
+              : {};
+            const signedSequence = Number(signed.sequenceNumber ?? 0);
+            const metadataSequence = Number(metadata.sequenceNumber ?? 0);
+            return Math.max(signedSequence, metadataSequence);
+          });
+          sequenceNumber = Math.max(0, ...existingSequences) + 1;
+        }
+
+        license = await licenseService.issue(job.dealerId, {
+          deviceId: payment.contract.deviceId,
+          contractId: payment.contract.id,
+          licenseType,
+          ...(licenseType === "temporary" ? { durationDays, sequenceNumber } : {}),
+          metadata: {
+            source: "successful_payment",
+            paymentId: payment.id,
+            paymentReference: payment.providerReference,
+            ...(sequenceNumber ? { sequenceNumber, durationDays } : {})
+          }
+        });
       }
 
       if (!license) {
         throw new AppError(500, "LICENSE_NOT_AVAILABLE", "License could not be created or loaded.");
+      }
+
+      if (job.licenseId !== license.id) {
+        await prisma.licenseDeliveryJob.update({ where: { id: job.id }, data: { licenseId: license.id } });
       }
 
       await emailService.sendLicenseEmail({
@@ -227,7 +265,9 @@ export const licenseDeliveryService = {
         paymentInformation: paymentInformation(payment),
         expirationDate: licenseType === "permanent" ? "Permanent unlock license" : license.expiresAt?.toISOString() ?? "",
         licenseKey: license.licenseKey,
-        licenseType
+        licenseType,
+        sequenceNumber: (license.signedPayload as Record<string, unknown> | null)?.sequenceNumber as number | undefined,
+        durationDays: (license.signedPayload as Record<string, unknown> | null)?.durationDays as number | undefined
       });
 
       return prisma.licenseDeliveryJob.update({

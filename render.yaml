@@ -5,6 +5,7 @@ services:
     plan: free
     rootDir: .
     buildCommand: npm ci --include=dev && npm --workspace @project-x/api run prisma:generate && npm --workspace @project-x/api run build
+    preDeployCommand: cd apps/api && node scripts/resolve-pending-signups-baseline.mjs && npx prisma migrate deploy --schema prisma/schema.prisma
     startCommand: cd apps/api && npm run start
     healthCheckPath: /api/v1/health
     envVars:

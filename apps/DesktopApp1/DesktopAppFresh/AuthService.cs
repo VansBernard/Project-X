@@ -37,7 +37,24 @@ namespace DesktopAppFresh
         public static bool HasAccessToken => !string.IsNullOrWhiteSpace(AccessToken);
         public static bool HasRefreshToken => !string.IsNullOrWhiteSpace(RefreshToken);
         public static bool HasSessionInfo => HasAccessToken && !string.IsNullOrWhiteSpace(DealerSlug);
-        public static bool HasDeviceContext => HasSessionInfo && !string.IsNullOrWhiteSpace(DeviceId) && !string.IsNullOrWhiteSpace(ContractId);
+        // Device registration is local device state. It must remain usable when a
+        // dealer's online session expires or cannot be refreshed.
+        public static bool HasDeviceContext => !string.IsNullOrWhiteSpace(DeviceId) && !string.IsNullOrWhiteSpace(ContractId);
+        public static bool LocalAuthDataUnreadable { get; private set; }
+        public static bool HasRegistrationRecoveryRecord => RegistrationRecoveryStore.Exists;
+        public static bool HasCompleteRegistrationSnapshot
+        {
+            get
+            {
+                var snapshot = GetRegistrationSnapshot();
+                return snapshot != null
+                    && !string.IsNullOrWhiteSpace(snapshot.DeviceId)
+                    && !string.IsNullOrWhiteSpace(snapshot.ContractId)
+                    && snapshot.FirstDueDate.HasValue
+                    && Uri.TryCreate(snapshot.PaymentUrl, UriKind.Absolute, out var paymentUri)
+                    && (paymentUri.Scheme == Uri.UriSchemeHttps || paymentUri.Scheme == Uri.UriSchemeHttp);
+            }
+        }
 
         public static string? DeviceId { get; private set; }
         public static string? ContractId { get; private set; }
@@ -133,7 +150,31 @@ namespace DesktopAppFresh
             DashboardInstallmentCount = installmentCount;
             DashboardFirstDueDate = firstDueDate;
             PaymentUrl = paymentUrl;
+            RegistrationRecoveryStore.Save(GetRegistrationSnapshot()!);
             SaveTokens();
+        }
+
+        public static bool RestoreRegistrationRecoveryRecord()
+        {
+            if (!RegistrationRecoveryStore.TryLoad(out var snapshot) || snapshot == null)
+            {
+                return false;
+            }
+
+            DeviceId = snapshot.DeviceId;
+            ContractId = snapshot.ContractId;
+            DashboardContractNumber = snapshot.ContractNumber;
+            DashboardDeviceSerialNumber = snapshot.DeviceSerialNumber;
+            DashboardManufacturer = snapshot.Manufacturer;
+            DashboardModel = snapshot.Model;
+            DashboardCurrency = snapshot.Currency;
+            DashboardDevicePrice = snapshot.DevicePrice;
+            DashboardDeposit = snapshot.Deposit;
+            DashboardInstallmentAmount = snapshot.InstallmentAmount;
+            DashboardInstallmentCount = snapshot.InstallmentCount;
+            DashboardFirstDueDate = snapshot.FirstDueDate;
+            PaymentUrl = snapshot.PaymentUrl;
+            return true;
         }
 
         public static DashboardSnapshot? GetRegistrationSnapshot()
@@ -270,14 +311,12 @@ namespace DesktopAppFresh
                 var response = await HttpClient.PostAsJsonAsync($"{BaseUrl}/auth/refresh", new RefreshRequest { RefreshToken = RefreshToken! });
                 if (!response.IsSuccessStatusCode)
                 {
-                    ClearSession();
                     return false;
                 }
 
                 var wrapper = await response.Content.ReadFromJsonAsync<ApiResponse<LoginResponse>>();
                 if (wrapper?.Data == null)
                 {
-                    ClearSession();
                     return false;
                 }
 
@@ -286,13 +325,13 @@ namespace DesktopAppFresh
             }
             catch
             {
-                ClearSession();
                 return false;
             }
         }
 
         public static bool LoadTokens()
         {
+            LocalAuthDataUnreadable = false;
             try
             {
                 if (!File.Exists(TokenFilePath))
@@ -303,7 +342,10 @@ namespace DesktopAppFresh
                 var json = Encoding.UTF8.GetString(decryptedData);
                 var tokens = JsonSerializer.Deserialize<TokenStore>(json);
                 if (tokens == null)
+                {
+                    LocalAuthDataUnreadable = true;
                     return false;
+                }
 
                 AccessToken = tokens.AccessToken;
                 RefreshToken = tokens.RefreshToken;
@@ -323,10 +365,24 @@ namespace DesktopAppFresh
                 DashboardInstallmentCount = tokens.DashboardInstallmentCount;
                 DashboardFirstDueDate = tokens.DashboardFirstDueDate;
                 PaymentUrl = tokens.PaymentUrl;
+
+                if (HasCompleteRegistrationSnapshot)
+                {
+                    try
+                    {
+                        RegistrationRecoveryStore.Save(GetRegistrationSnapshot()!);
+                    }
+                    catch
+                    {
+                        // Keep a valid existing session usable if recovery metadata cannot be refreshed.
+                    }
+                }
+
                 return HasAccessToken;
             }
             catch
             {
+                LocalAuthDataUnreadable = File.Exists(TokenFilePath);
                 return false;
             }
         }

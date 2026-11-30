@@ -95,6 +95,43 @@ namespace DesktopAppFresh
             return false;
         }
 
+        public static bool EnsureRegisteredForLockStartup()
+        {
+            try
+            {
+                var executablePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+                if (string.IsNullOrWhiteSpace(executablePath))
+                {
+                    return false;
+                }
+
+                var command = $"\"{executablePath}\"";
+                if (string.Equals(System.IO.Path.GetFileNameWithoutExtension(executablePath), "dotnet", StringComparison.OrdinalIgnoreCase))
+                {
+                    var entryAssemblyPath = System.Reflection.Assembly.GetEntryAssembly()?.Location;
+                    if (string.IsNullOrWhiteSpace(entryAssemblyPath))
+                    {
+                        return false;
+                    }
+
+                    command += $" \"{entryAssemblyPath}\"";
+                }
+
+                command += " --open-lock-screen";
+                using var key = Registry.CurrentUser.CreateSubKey(StartupRunKey, true);
+                if (key == null)
+                {
+                    return false;
+                }
+
+                key.SetValue(StartupValueName, command, RegistryValueKind.String);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
         public static bool RemoveStartupRegistration()
         {
             try

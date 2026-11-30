@@ -35,6 +35,11 @@ namespace DesktopAppFresh
                 .Count();
         }
 
+        public static bool IsStoreReadable()
+        {
+            return TryLoad(out _);
+        }
+
         public static RecoveryAcceptance? FindActive(string deviceId, DateTime now)
         {
             return Load().Where(item => string.Equals(item.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
@@ -66,16 +71,33 @@ namespace DesktopAppFresh
 
         private static List<RecoveryDeviceState> Load()
         {
+            return TryLoad(out var entries) ? entries : new List<RecoveryDeviceState>();
+        }
+
+        private static bool TryLoad(out List<RecoveryDeviceState> entries)
+        {
+            entries = new List<RecoveryDeviceState>();
             try
             {
-                if (!File.Exists(CacheFilePath)) return new List<RecoveryDeviceState>();
+                if (!File.Exists(CacheFilePath)) return true;
                 var encrypted = File.ReadAllBytes(CacheFilePath);
                 var json = Encoding.UTF8.GetString(ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser));
-                return JsonSerializer.Deserialize<List<RecoveryDeviceState>>(json, JsonOptions) ?? new List<RecoveryDeviceState>();
+                var loaded = JsonSerializer.Deserialize<List<RecoveryDeviceState>>(json, JsonOptions);
+                if (loaded == null || loaded.Any(item => item == null
+                    || string.IsNullOrWhiteSpace(item.DeviceId)
+                    || item.Acceptances == null
+                    || item.Acceptances.Any(acceptance => acceptance == null
+                        || string.IsNullOrWhiteSpace(acceptance.AuthorizationId))))
+                {
+                    return false;
+                }
+
+                entries = loaded;
+                return true;
             }
             catch
             {
-                return new List<RecoveryDeviceState>();
+                return false;
             }
         }
 

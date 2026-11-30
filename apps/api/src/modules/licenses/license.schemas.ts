@@ -10,16 +10,26 @@ export const issueLicenseSchema = z
     contractId: uuidSchema,
     licenseType: licenseTypeSchema.default("temporary"),
     expiresAt: z.coerce.date().optional(),
+    sequenceNumber: z.number().int().positive().optional(),
+    durationDays: z.number().int().positive().optional(),
     preProvisioned: z.boolean().optional(),
     metadata: z.record(z.unknown()).default({})
   })
   .superRefine((value, ctx) => {
-    if (value.licenseType === "temporary" && (!value.expiresAt || Number.isNaN(new Date(value.expiresAt).getTime()))) {
+    if (value.licenseType === "temporary" && !value.expiresAt && !value.durationDays) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["expiresAt"],
-        message: "Temporary licenses require a future expiresAt value."
+        path: ["durationDays"],
+        message: "Temporary licenses require a duration in days or a legacy expiration timestamp."
       });
+    }
+
+    if (value.durationDays && !value.sequenceNumber) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sequenceNumber"], message: "Credit vouchers require a sequence number." });
+    }
+
+    if (value.licenseType === "permanent" && (value.durationDays || value.sequenceNumber)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sequenceNumber"], message: "Permanent licenses cannot have temporary voucher fields." });
     }
 
     if (value.expiresAt && new Date(value.expiresAt).getTime() <= Date.now()) {
@@ -48,7 +58,10 @@ const signedLicensePayloadSchema = z
     deviceId: uuidSchema,
     contractId: uuidSchema,
     issuedAt: z.string().datetime(),
+    payloadVersion: z.literal(2).optional(),
     expiresAt: z.string().datetime().optional(),
+    sequenceNumber: z.number().int().positive().optional(),
+    durationDays: z.number().int().positive().optional(),
     licenseType: licenseTypeSchema,
     keyId: z.string().min(1),
     algorithm: z.literal("RSA-SHA256"),
@@ -59,12 +72,16 @@ const signedLicensePayloadSchema = z
     const issuedAt = new Date(value.issuedAt).getTime();
     const expiresAt = value.expiresAt ? new Date(value.expiresAt).getTime() : undefined;
 
-    if (value.licenseType === "temporary" && !value.expiresAt) {
+    if (value.licenseType === "temporary" && !value.expiresAt && !value.durationDays) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["expiresAt"],
-        message: "Temporary licenses require an expiration timestamp."
+        path: ["durationDays"],
+        message: "Temporary licenses require an expiration timestamp or a credit duration."
       });
+    }
+
+    if (value.durationDays && !value.sequenceNumber) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sequenceNumber"], message: "Credit vouchers require a sequence number." });
     }
 
     if (expiresAt !== undefined && expiresAt <= issuedAt) {
@@ -106,7 +123,10 @@ export type LicensePayload = {
   deviceId: string;
   contractId: string;
   issuedAt: string;
+  payloadVersion?: 2;
   expiresAt?: string;
+  sequenceNumber?: number;
+  durationDays?: number;
   licenseType: LicenseType;
   keyId: string;
   algorithm: "RSA-SHA256";

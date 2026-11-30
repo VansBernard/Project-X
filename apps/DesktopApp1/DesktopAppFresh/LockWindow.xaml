@@ -48,13 +48,10 @@
         </Border>
         <Grid Grid.Row="1">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Width="520" HorizontalAlignment="Center" Margin="0,48,0,100">
+                <StackPanel x:Name="LockContentPanel" Width="520" HorizontalAlignment="Center" Margin="0,48,0,100">
                     <TextBlock Text="Your device is locked" FontFamily="{StaticResource DisplayFont}" FontSize="35" FontWeight="600" Foreground="{StaticResource InkBrush}" TextAlignment="Center" Margin="0,0,0,12"/>
                     <TextBlock Text="This device has reached its allocated time period and requires a valid license key to contiune. " FontFamily="{StaticResource BodyFont}" FontSize="15" Foreground="{StaticResource MutedBrush}" TextAlignment="Center" TextWrapping="Wrap" Width="370" HorizontalAlignment="Center" Margin="0,0,0,0"/>
-                    <Button x:Name="OpenPaymentQrBtn" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand" Click="OpenPaymentQrBtn_Click">
-                     <Border Width="180" Height="180" Background="{StaticResource SurfaceBrush}" Padding="14"><Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"><Image x:Name="PaymentQrImage" Stretch="Uniform"/></Border></Border>
-                    </Button>
-                    <Button x:Name="OpenPaymentUrlBtn" Style="{StaticResource FlatButton}" Background="Transparent" Padding="0" Margin="0,10,0,22" Click="OpenPaymentUrlBtn_Click"><TextBlock x:Name="PaymentUrlText" Text="Preparing secure payment link..." FontFamily="{StaticResource BodyFont}" FontSize="11" Foreground="{StaticResource MutedBrush}" TextAlignment="Center" TextDecorations="Underline" TextWrapping="Wrap" Width="360"/></Button>
+                    <Border Width="180" Height="180" Background="{StaticResource SurfaceBrush}" Padding="14" Margin="0,16,0,22"><Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"><Image x:Name="PaymentQrImage" Stretch="Uniform"/></Border></Border>
                      <TextBlock Text="Scan the QR code to make your payment. Once payment is confirmed, your license key that will be sent to your registered email. Enter the license key below to unlock your device." FontFamily="{StaticResource BodyFont}" FontSize="14" Foreground="{StaticResource MutedBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,0"/>  
                     <TextBlock Text="Verification code" FontFamily="{StaticResource BodyFont}" FontSize="12" FontWeight="700" Foreground="{StaticResource InkBrush}" Margin="0,0,0,10"/>
                     <TextBox x:Name="LicenseKeyBox" Height="44" Padding="12,0" Background="{StaticResource SurfaceBrush}" BorderThickness="0" FontFamily="{StaticResource BodyFont}" FontSize="13" Foreground="{StaticResource InkBrush}" VerticalContentAlignment="Center" Text="XXXX-XXXX-XXXX-XXXX" GotFocus="LicenseKeyBox_GotFocus" LostFocus="LicenseKeyBox_LostFocus" KeyDown="LicenseKeyBox_KeyDown"/>
@@ -63,6 +60,59 @@
                     <TextBlock x:Name="RecoveryIdText" Visibility="Collapsed"/>
                 </StackPanel>
             </ScrollViewer>
+            <Border x:Name="SupportContentPanel" Width="760" MaxHeight="690" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{StaticResource SurfaceBrush}" Padding="28" Visibility="Collapsed">
+                <Border.Effect><DropShadowEffect Color="#122D4C" Opacity="0.12" BlurRadius="24" ShadowDepth="8"/></Border.Effect>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="PROJECT X SUPPORT" FontFamily="{StaticResource BodyFont}" FontSize="12" FontWeight="700" Foreground="{StaticResource BlueBrush}" Margin="0,0,0,12"/>
+                    <TextBlock Text="Your device is registered, but we’re having trouble verifying its information." FontFamily="{StaticResource DisplayFont}" FontSize="27" FontWeight="700" Foreground="{StaticResource InkBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <TextBlock Text="Your device is temporarily locked to protect your account and access. Try again to restore and verify the saved registration. If it still fails, share the support code and device details with Project X support." FontFamily="{StaticResource BodyFont}" FontSize="14" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,18"/>
+                    <Border Background="#F5F7FB" Padding="14" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="STATUS" FontFamily="{StaticResource BodyFont}" FontSize="11" FontWeight="700" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="SupportStatusText" Text="Saved registration information could not be verified." FontFamily="{StaticResource BodyFont}" FontSize="13" Foreground="#B42318" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="SupportCodeText" Text="Support code: PX-REG-001" FontFamily="{StaticResource BodyFont}" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="SupportTryAgainButton" Style="{StaticResource FlatButton}" Width="118" Height="40" Background="{StaticResource BlueBrush}" Foreground="White" Content="Try again" Click="SupportTryAgainButton_Click"/>
+                        <Button x:Name="SupportDeviceInfoButton" Style="{StaticResource FlatButton}" Width="180" Height="40" Margin="10,0,0,0" Background="{StaticResource BluePaleBrush}" Foreground="#2253BB" Content="View device information" Click="SupportDeviceInfoButton_Click"/>
+                        <Button x:Name="SupportContactButton" Style="{StaticResource FlatButton}" Width="145" Height="40" Margin="10,0,0,0" Background="#EEF1F5" Foreground="{StaticResource InkBrush}" Content="Contact support" Click="SupportContactButton_Click"/>
+                    </StackPanel>
+                    <Border x:Name="SupportDeviceInfoPanel" Background="#F9FAFB" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="12" Margin="0,14,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="SupportDeviceInfoText" FontFamily="{StaticResource BodyFont}" FontSize="11" Foreground="{StaticResource InkBrush}" TextWrapping="Wrap"/>
+                    </Border>
+                    <Border Background="#F5F7FB" Padding="16" Margin="0,18,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Wi-Fi connection" FontFamily="{StaticResource DisplayFont}" FontSize="17" FontWeight="700" Foreground="{StaticResource InkBrush}" VerticalAlignment="Center"/>
+                                <Button x:Name="WifiRefreshButton" Style="{StaticResource FlatButton}" Width="92" Height="30" HorizontalAlignment="Right" Background="{StaticResource BluePaleBrush}" Foreground="#2253BB" Content="Refresh" Click="WifiRefreshButton_Click"/>
+                            </Grid>
+                            <TextBlock x:Name="WifiStatusText" Text="Select a Wi-Fi network to connect." FontFamily="{StaticResource BodyFont}" FontSize="11" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <ListBox x:Name="WifiNetworkListBox" Height="145" BorderBrush="{StaticResource LineBrush}" Background="White" SelectionChanged="WifiNetworkListBox_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="4,3">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" FontFamily="{StaticResource BodyFont}" FontSize="12" FontWeight="700" Foreground="{StaticResource InkBrush}"/>
+                                                <TextBlock Text="{Binding Detail}" FontFamily="{StaticResource BodyFont}" FontSize="10" Foreground="{StaticResource MutedBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" Text="{Binding SignalText}" FontFamily="{StaticResource BodyFont}" FontSize="10" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <PasswordBox x:Name="WifiPasswordBox" Height="36" Padding="10,0" VerticalContentAlignment="Center" Margin="0,10,0,0" Visibility="Collapsed"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                <Button x:Name="WifiConnectButton" Style="{StaticResource FlatButton}" Width="105" Height="34" Background="{StaticResource BlueBrush}" Foreground="White" Content="Connect" Click="WifiConnectButton_Click" IsEnabled="False"/>
+                                <Button x:Name="WifiDisconnectButton" Style="{StaticResource FlatButton}" Width="110" Height="34" Margin="8,0,0,0" Background="#EEF1F5" Foreground="{StaticResource InkBrush}" Content="Disconnect" Click="WifiDisconnectButton_Click" IsEnabled="False"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                </ScrollViewer>
+            </Border>
             <Button x:Name="RecoveryBtn" Style="{StaticResource FlatButton}" Width="82" Height="32" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="24,0,0,20" Background="{StaticResource BluePaleBrush}" Foreground="#2253BB" Content="Recovery" Click="RecoveryBtn_Click"/>
             <Border x:Name="RecoveryPanel" Width="360" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="24,0,0,64" Background="{StaticResource SurfaceBrush}" Padding="22" Visibility="Collapsed">
                 <Border.Effect><DropShadowEffect Color="#122D4C" Opacity="0.12" BlurRadius="24" ShadowDepth="8"/></Border.Effect>

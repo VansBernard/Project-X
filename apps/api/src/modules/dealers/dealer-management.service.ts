@@ -1154,19 +1154,20 @@ export const dealerManagementService = {
           }))
         });
 
-        const makeLicense = async (licenseType: "temporary" | "permanent", expiresAt: Date | undefined, sequenceNumber?: number) => {
+        const makeLicense = async (licenseType: "temporary" | "permanent", sequenceNumber?: number, durationDays?: number) => {
           const key = generateLicenseKey();
           const license = await tx.license.create({
-            data: { dealerId, customerId: customer.id, deviceId: device.id, contractId: contract.id, licenseKey: key, keyId: env.LICENSE_KEY_ID, signedPayload: {}, signature: "", signatureAlgorithm: "RSA-SHA256", status: LicenseStatus.pending, issuedAt: now, expiresAt, licenseType, metadata: { source: licenseType === "temporary" ? "desktop-registration-voucher" : "desktop-registration-permanent", sequenceNumber } as Prisma.JsonObject }
+            data: { dealerId, customerId: customer.id, deviceId: device.id, contractId: contract.id, licenseKey: key, keyId: env.LICENSE_KEY_ID, signedPayload: {}, signature: "", signatureAlgorithm: "RSA-SHA256", status: LicenseStatus.pending, issuedAt: now, expiresAt: null, licenseType, metadata: { source: licenseType === "temporary" ? "desktop-registration-voucher" : "desktop-registration-permanent", sequenceNumber, durationDays } as Prisma.JsonObject }
           });
-          const payload = { licenseId: license.id, deviceId: device.id, contractId: contract.id, issuedAt: now.toISOString(), expiresAt: expiresAt?.toISOString(), licenseType, keyId: env.LICENSE_KEY_ID, algorithm: "RSA-SHA256" as const, hardwareFingerprint: input.device.hardwareFingerprint, licenseKeyHash: hashLicenseKey(key) };
+          const payload = { licenseId: license.id, deviceId: device.id, contractId: contract.id, issuedAt: now.toISOString(), payloadVersion: 2 as const, licenseType, keyId: env.LICENSE_KEY_ID, algorithm: "RSA-SHA256" as const, hardwareFingerprint: input.device.hardwareFingerprint, licenseKeyHash: hashLicenseKey(key), ...(sequenceNumber ? { sequenceNumber, durationDays } : {}) };
           const signature = licenseSigningService.sign(payload);
           const saved = await tx.license.update({ where: { id: license.id }, data: { signedPayload: payload as Prisma.JsonObject, signature } });
           return { ...saved, licenseKey: undefined };
         };
 
-        const vouchers = await Promise.all(schedule.installments.map((installment) => makeLicense("temporary", new Date(installment.dueDate.getTime() + validityDays(input.contract.paymentPlan) * 86_400_000), installment.sequenceNumber)));
-        const permanentLicense = await makeLicense("permanent", undefined);
+        const creditDays = validityDays(input.contract.paymentPlan);
+        const vouchers = await Promise.all(schedule.installments.map((installment) => makeLicense("temporary", installment.sequenceNumber, creditDays)));
+        const permanentLicense = await makeLicense("permanent");
         const paymentLinkToken = createPaymentLinkToken(device.id, contract.id);
         await tx.$executeRaw(Prisma.sql`
           INSERT INTO "device_payment_links" ("dealer_id", "device_id", "contract_id", "token_hash", "updated_at")

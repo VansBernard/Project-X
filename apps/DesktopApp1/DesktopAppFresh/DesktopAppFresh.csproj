@@ -5,6 +5,8 @@
 	<UseWPF>true</UseWPF>
 	<Nullable>enable</Nullable>
   <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Keep trimming disabled for WPF and reflection based runtime features. -->
+    <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <PropertyGroup>
 	<!-- Enable Per-Monitor V2 DPI awareness -->

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 import { licenseService } from "./license.service.js";
 import { licenseVerificationService } from "./verification.service.js";
@@ -212,6 +213,112 @@ test("licenseService.verify returns a valid license when verifying by license ke
     assert.equal(result.valid, true);
     assert.equal((result as any).licenseId, payload.licenseId);
     assert.equal((result as any).verification?.signatureValid, true);
+  } finally {
+    (prisma.license as any).findMany = originalFindMany;
+  }
+});
+
+test("licenseService.verify accepts a pre-issued license activated after payment without invalidating its signature", async () => {
+  const dealerId = "test-dealer-id";
+  const contractId = "test-contract-id";
+  const deviceId = "test-device-id";
+  const licenseKey = "pre-issued-license-key";
+  const signedIssuedAt = new Date(Date.now() - 120_000).toISOString();
+  const payload = {
+    licenseId: "pre-issued-license-id",
+    deviceId,
+    contractId,
+    issuedAt: signedIssuedAt,
+    expiresAt: undefined,
+    licenseType: "permanent" as const,
+    keyId: "default",
+    algorithm: "RSA-SHA256" as const,
+    hardwareFingerprint: "fp-test-device",
+    licenseKeyHash: "a".repeat(64)
+  };
+  const signature = licenseSigningService.sign(payload);
+  const licenseRecord = {
+    id: payload.licenseId,
+    dealerId,
+    customerId: "test-customer-id",
+    deviceId,
+    contractId,
+    licenseKey,
+    keyId: payload.keyId,
+    signatureAlgorithm: payload.algorithm,
+    signedPayload: payload,
+    signature,
+    status: "active",
+    // Simulates older activation code changing this DB field after signing.
+    issuedAt: new Date(),
+    expiresAt: null,
+    licenseType: payload.licenseType,
+    deletedAt: null
+  };
+
+  const originalFindMany = prisma.license.findMany;
+  try {
+    (prisma.license as any).findMany = async () => [licenseRecord];
+    const result = await licenseService.verify(dealerId, { deviceId, contractId, licenseKey });
+    assert.equal(result.valid, true);
+    assert.equal((result as any).verification?.signatureValid, true);
+  } finally {
+    (prisma.license as any).findMany = originalFindMany;
+  }
+});
+
+test("licenseService verifies a pre-issued temporary voucher after payment activation", async () => {
+  const dealerId = "test-dealer-id";
+  const contractId = "test-contract-id";
+  const deviceId = "test-device-id";
+  const licenseKey = "temporary-voucher-key";
+  const signedIssuedAt = new Date(Date.now() - 120_000).toISOString();
+  const payload = {
+    licenseId: "pre-issued-temporary-license-id",
+    deviceId,
+    contractId,
+    issuedAt: signedIssuedAt,
+    payloadVersion: 2 as const,
+    licenseType: "temporary" as const,
+    keyId: "default",
+    algorithm: "RSA-SHA256" as const,
+    sequenceNumber: 1,
+    durationDays: 7,
+    hardwareFingerprint: "fp-test-device",
+    licenseKeyHash: crypto.createHash("sha256").update(licenseKey).digest("hex")
+  };
+  const signature = licenseSigningService.sign(payload);
+  const licenseRecord = {
+    id: payload.licenseId,
+    dealerId,
+    customerId: "test-customer-id",
+    deviceId,
+    contractId,
+    licenseKey,
+    keyId: payload.keyId,
+    signatureAlgorithm: payload.algorithm,
+    signedPayload: payload,
+    signature,
+    status: "active",
+    // Payment activation may update this DB value; the signed issue time is authoritative.
+    issuedAt: new Date(),
+    expiresAt: null,
+    licenseType: payload.licenseType,
+    deletedAt: null
+  };
+
+  const originalFindMany = prisma.license.findMany;
+  try {
+    (prisma.license as any).findMany = async () => [licenseRecord];
+
+    const keyResult = await licenseService.verify(dealerId, { deviceId, contractId, licenseKey });
+    assert.equal(keyResult.valid, true);
+    assert.equal((keyResult as any).verification?.signatureValid, true);
+
+    const activeResult = await licenseService.activeForDevice(dealerId, deviceId);
+    assert.equal(activeResult.unlockAllowed, true);
+    assert.equal(activeResult.license?.id, payload.licenseId);
+    assert.equal(activeResult.verification?.signatureValid, true);
   } finally {
     (prisma.license as any).findMany = originalFindMany;
   }
