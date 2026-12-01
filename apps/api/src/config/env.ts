@@ -39,6 +39,7 @@ const envSchema = z.object({
     .pipe(z.array(z.string().url()).min(1)),
   PAYSTACK_SECRET_KEY: z.string().min(1),
   PAYSTACK_PUBLIC_KEY: z.string().min(1),
+  PAYSTACK_MODE: z.enum(["live", "test"]).default("live"),
   PAYSTACK_BASE_URL: z.string().url().default("https://api.paystack.co"),
   PAYMENT_PORTAL_BASE_URL: z.string().url().default("http://localhost:4000"),
   PAYMENT_LINK_SECRET: z.string().min(32).default(developmentPaymentLinkSecret),
@@ -97,11 +98,13 @@ const envSchema = z.object({
       });
     }
 
-    if (!value.PAYSTACK_SECRET_KEY.startsWith("sk_live_") || !value.PAYSTACK_PUBLIC_KEY.startsWith("pk_live_")) {
+    const secretKeyPrefix = value.PAYSTACK_MODE === "live" ? "sk_live_" : "sk_test_";
+    const publicKeyPrefix = value.PAYSTACK_MODE === "live" ? "pk_live_" : "pk_test_";
+    if (!value.PAYSTACK_SECRET_KEY.startsWith(secretKeyPrefix) || !value.PAYSTACK_PUBLIC_KEY.startsWith(publicKeyPrefix)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["PAYSTACK_SECRET_KEY"],
-        message: "Production Paystack credentials must be live keys."
+        message: `Production Paystack credentials must match PAYSTACK_MODE=${value.PAYSTACK_MODE}.`
       });
     }
 

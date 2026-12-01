@@ -46,6 +46,7 @@ npm run generate:jwt
 ```env
 PAYSTACK_SECRET_KEY=sk_test_replace_me
 PAYSTACK_PUBLIC_KEY=pk_test_replace_me
+PAYSTACK_MODE=test
 PAYSTACK_BASE_URL=https://api.paystack.co
 PAYSTACK_MAX_RETRY_ATTEMPTS=3
 ```
@@ -54,8 +55,8 @@ Use test keys for development and live keys only in production.
 
 Production requirements:
 
-- `PAYSTACK_SECRET_KEY` must start with `sk_live_`.
-- `PAYSTACK_PUBLIC_KEY` must start with `pk_live_`.
+- Set `PAYSTACK_MODE=live` with matching `sk_live_` and `pk_live_` credentials for live payments.
+- For a staging deployment that runs with `NODE_ENV=production` but must use test payments, set `PAYSTACK_MODE=test` and matching `sk_test_` and `pk_test_` credentials. Other production safeguards remain enabled.
 - `PAYMENT_PORTAL_BASE_URL` must use the deployed HTTPS host.
 - `WEB_ORIGIN` must contain only deployed frontend origins; localhost is rejected.
 - `DATABASE_URL` must include `sslmode=require`.

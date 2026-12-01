@@ -26,76 +26,82 @@ Project X can be deployed to various platforms. This guide covers:
 
 ## Render Deployment
 
-Render provides simple deployment with zero-config PostgreSQL.
+The root [`render.yaml`](./render.yaml) Blueprint defines both the `project-x-api`
+web service and the `project-x-admin` static site.
 
-### 1. Connect Repository
+### 1. Create the Blueprint
 
-1. Go to [render.com](https://render.com)
-2. Sign up or log in
-3. Click "New +" → "Web Service"
-4. Connect your GitHub repository
-5. Select the repository and branch
+1. In Render, choose **New + → Blueprint**.
+2. Connect this GitHub repository and select the deployment branch.
+3. Apply the Blueprint from the repository root.
 
-### 2. Configure Web Service
+The Blueprint does not create a database. Configure `DATABASE_URL` to use your
+production or staging PostgreSQL database; the connection must include
+`sslmode=require`.
 
-**Settings**:
-- **Name**: `project-x-api`
-- **Environment**: `Node`
-- **Region**: Select closest to users
-- **Branch**: `main`
-- **Build Command**: `npm ci --include=dev && npm --workspace @project-x/api run prisma:generate && npm --workspace @project-x/api run build`
-- **Start Command**: `npm --workspace @project-x/api run prisma:migrate:deploy && npm --workspace @project-x/api run start`
+### 2. Configure the API service
 
-### 3. Set Environment Variables
-
-In Render dashboard → Environment:
+Set these variables on **project-x-api** in Render. Use the actual URLs Render
+assigns to the API and admin services:
 
 ```env
 NODE_ENV=production
-PORT=4000
-DATABASE_URL=<Supabase PostgreSQL connection string with sslmode=require>
+DATABASE_URL=<PostgreSQL connection string with sslmode=require>
+WEB_ORIGIN=https://<your-admin-service>.onrender.com
+PAYMENT_PORTAL_BASE_URL=https://<your-api-service>.onrender.com
 JWT_ACCESS_SECRET=<your-secret>
 JWT_REFRESH_SECRET=<your-secret>
-PAYSTACK_SECRET_KEY=sk_live_xxxxx
-PAYSTACK_PUBLIC_KEY=pk_live_xxxxx
+PAYSTACK_SECRET_KEY=<Paystack secret key>
+PAYSTACK_PUBLIC_KEY=<Paystack public key>
+PAYSTACK_MODE=test
+PAYMENT_LINK_SECRET=<random-secret-at-least-32-characters>
 LICENSE_PRIVATE_KEY_PEM_BASE64=<your-key>
-LICENSE_PUBLIC_KEY_PEM=<your-key>
+LICENSE_PUBLIC_KEY_PEM_BASE64=<your-key>
+LICENSE_KEY_ID=default
+RECOVERY_PRIVATE_KEY_PEM_BASE64=<your-key>
+RECOVERY_KEY_ID=recovery-2026
 BREVO_API_KEY=<Brevo-transactional-API-key>
 EMAIL_FROM=Project X <no-reply@your-verified-domain.com>
-WEB_ORIGIN=https://your-admin-domain.com
-PAYMENT_PORTAL_BASE_URL=https://your-api-domain.com
-PAYMENT_LINK_SECRET=<random-secret-at-least-32-characters>
 ```
 
-Set `BREVO_API_KEY` and `EMAIL_FROM` on the **project-x-api** Render service, not the static admin service. In Brevo, enable transactional email and verify the sender address/domain used by `EMAIL_FROM` before testing. The API sends through Brevo's transactional email endpoint; SMTP settings are only a local/fallback option and do not replace the production `BREVO_API_KEY` requirement.
+This Blueprint is configured for **staging**: keep `NODE_ENV=production`, set
+`PAYSTACK_MODE=test`, and use the matching Paystack test key pair. The app
+retains production safeguards while using test payments. For real payments,
+change the mode to `live` and use the matching live key pair. Never paste keys
+into chat or commit them.
 
-After deploying, submit a signup and inspect the API service logs for `[DEALER_SIGNUP_EMAIL_FAILED]` or `[SIGNUP_OTP_EMAIL_FAILED]`. The logged `Brevo delivery failed (status): ...` detail identifies rejected credentials, an unverified sender, or another provider-side issue. Do not share the API key when requesting help.
+`JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `PAYMENT_LINK_SECRET` must be
+strong, unique secrets; `PAYMENT_LINK_SECRET` must be at least 32 characters.
+The license and recovery private keys must be Base64-encoded values for their
+matching key pairs. Set `BREVO_API_KEY` and `EMAIL_FROM` on the API service,
+not the static admin service. In Brevo, enable transactional email and verify
+the sender address/domain used by `EMAIL_FROM`.
 
-### 4. Configure Supabase PostgreSQL
+### 3. Configure the admin site
 
-1. In Supabase, open the target project and copy its direct PostgreSQL connection string.
-2. Set it as `DATABASE_URL` in the Render API service environment.
-3. Ensure the connection string includes `sslmode=require`.
-4. Use the direct Supabase connection for this service so migrations and the API use the same TLS-enabled database connection.
+Set these build-time variables on **project-x-admin**:
 
-### 5. Run Migrations
-
-The committed `render.yaml` runs `prisma migrate deploy` before the API starts.
-Do not run `seed.ts` in production: it creates the documented development
-administrator (`admin@test.com` / `password123`). Create production users through
-the application onboarding flow instead.
-
-### 6. Deploy
-
-Click "Deploy" → Watch logs for success
-
-**Expected output**:
+```env
+VITE_API_URL=https://<your-api-service>.onrender.com
+VITE_DEALER_SLUG=<your-dealer-slug>
 ```
-> node dist/server.js
-Server running on port 4000
-✓ Database connected
-✓ Ready for requests
-```
+
+`VITE_DEALER_SLUG` should match an existing dealer; do not leave the default
+development slug for a real deployment.
+
+### 4. Deploy and verify
+
+The Blueprint builds each service with its configured command. Prisma
+migrations run in the API's pre-deploy command; do not add migrations to the
+API start command or run the development seed in production.
+
+After setting environment variables, deploy both services and check the API
+health check at `https://<your-api-service>.onrender.com/api/v1/health`. Check
+the admin service URL and confirm it can reach that API.
+
+For Supabase, use the direct PostgreSQL connection string from the project
+settings and include `sslmode=require`. Keep the API and migrations pointed at
+the same database.
 
 ### Monitoring in Render
 
