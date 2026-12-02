@@ -58,6 +58,7 @@ namespace DesktopAppFresh
 
         public static string? DeviceId { get; private set; }
         public static string? ContractId { get; private set; }
+        public static string? DeviceClientToken { get; private set; }
 
         public static string BaseUrl => GetApiBaseUrl();
 
@@ -122,6 +123,17 @@ namespace DesktopAppFresh
             SaveTokens();
         }
 
+        public static void SetDeviceClientToken(string token)
+        {
+            DeviceClientToken = token;
+            SaveTokens();
+            var snapshot = GetRegistrationSnapshot();
+            if (snapshot != null)
+            {
+                RegistrationRecoveryStore.Save(snapshot);
+            }
+        }
+
         public static void SetRegistrationSnapshot(
             string deviceId,
             string contractId,
@@ -135,7 +147,8 @@ namespace DesktopAppFresh
             decimal installmentAmount,
             int installmentCount,
             DateTime? firstDueDate,
-            string paymentUrl)
+            string paymentUrl,
+            string? deviceClientToken = null)
         {
             DeviceId = deviceId;
             ContractId = contractId;
@@ -150,6 +163,7 @@ namespace DesktopAppFresh
             DashboardInstallmentCount = installmentCount;
             DashboardFirstDueDate = firstDueDate;
             PaymentUrl = paymentUrl;
+            DeviceClientToken = deviceClientToken;
             RegistrationRecoveryStore.Save(GetRegistrationSnapshot()!);
             SaveTokens();
         }
@@ -174,6 +188,7 @@ namespace DesktopAppFresh
             DashboardInstallmentCount = snapshot.InstallmentCount;
             DashboardFirstDueDate = snapshot.FirstDueDate;
             PaymentUrl = snapshot.PaymentUrl;
+            DeviceClientToken = snapshot.DeviceClientToken;
             return true;
         }
 
@@ -203,7 +218,8 @@ namespace DesktopAppFresh
                 InstallmentAmount = DashboardInstallmentAmount,
                 InstallmentCount = DashboardInstallmentCount,
                 FirstDueDate = DashboardFirstDueDate
-                ,PaymentUrl = PaymentUrl
+                ,PaymentUrl = PaymentUrl,
+                DeviceClientToken = DeviceClientToken
             };
         }
 
@@ -239,6 +255,7 @@ namespace DesktopAppFresh
             DashboardInstallmentCount = null;
             DashboardFirstDueDate = null;
             PaymentUrl = null;
+            DeviceClientToken = null;
 
             if (File.Exists(TokenFilePath))
             {
@@ -365,6 +382,7 @@ namespace DesktopAppFresh
                 DashboardInstallmentCount = tokens.DashboardInstallmentCount;
                 DashboardFirstDueDate = tokens.DashboardFirstDueDate;
                 PaymentUrl = tokens.PaymentUrl;
+                DeviceClientToken = tokens.DeviceClientToken;
 
                 if (HasCompleteRegistrationSnapshot)
                 {
@@ -417,6 +435,7 @@ namespace DesktopAppFresh
                     DashboardInstallmentCount = DashboardInstallmentCount,
                     DashboardFirstDueDate = DashboardFirstDueDate
                     ,PaymentUrl = PaymentUrl
+                    ,DeviceClientToken = DeviceClientToken
                 };
 
                 var json = JsonSerializer.Serialize(tokens);
@@ -476,6 +495,7 @@ namespace DesktopAppFresh
         public int? InstallmentCount { get; set; }
         public DateTime? FirstDueDate { get; set; }
         public string? PaymentUrl { get; set; }
+        public string? DeviceClientToken { get; set; }
     }
 
     internal sealed class TokenStore
@@ -498,5 +518,6 @@ namespace DesktopAppFresh
         public int? DashboardInstallmentCount { get; set; }
         public DateTime? DashboardFirstDueDate { get; set; }
         public string? PaymentUrl { get; set; }
+        public string? DeviceClientToken { get; set; }
     }
 }

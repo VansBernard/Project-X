@@ -12,6 +12,7 @@ import { paystackClient } from "../payments/paystack.client.js";
 import { licenseService } from "../licenses/license.service.js";
 import { licenseSigningService } from "../licenses/signing.service.js";
 import { emailService } from "../licenses/delivery/email.service.js";
+import { issueDeviceClientCredential } from "../device-client/device-client.service.js";
 import type {
   CreateContractInput,
   CompleteRegistrationInput,
@@ -1089,6 +1090,7 @@ export const dealerManagementService = {
     if (existing) {
       const paymentLinkToken = createPaymentLinkToken(existing.deviceId!, existing.id);
       await savePaymentLink(dealerId, existing.deviceId!, existing.id, paymentLinkToken);
+      const deviceClientToken = await issueDeviceClientCredential(dealerId, existing.deviceId!);
 
       return {
         customer: existing.customer,
@@ -1097,6 +1099,7 @@ export const dealerManagementService = {
         vouchers: existing.licenses.filter((license) => license.licenseType === "temporary"),
         permanentLicense: existing.licenses.find((license) => license.licenseType === "permanent") ?? null,
         paymentUrl: paymentUrl(paymentLinkToken),
+        deviceClientToken,
         idempotent: true
       };
     }
@@ -1200,7 +1203,7 @@ export const dealerManagementService = {
         }
       }
 
-      return registration;
+      return { ...registration, deviceClientToken: await issueDeviceClientCredential(dealerId, registration.device.id) };
     } catch (error) {
       console.error("[DEVICE_REGISTRATION_ERROR]", {
         dealerId,
@@ -1216,7 +1219,8 @@ export const dealerManagementService = {
         if (retry && retry.deviceId) {
           const paymentLinkToken = createPaymentLinkToken(retry.deviceId, retry.id);
           await savePaymentLink(dealerId, retry.deviceId, retry.id, paymentLinkToken);
-          return { customer: retry.customer, device: retry.device, contract: retry, vouchers: retry.licenses.filter((license) => license.licenseType === "temporary"), permanentLicense: retry.licenses.find((license) => license.licenseType === "permanent") ?? null, paymentUrl: paymentUrl(paymentLinkToken), idempotent: true };
+          const deviceClientToken = await issueDeviceClientCredential(dealerId, retry.deviceId);
+          return { customer: retry.customer, device: retry.device, contract: retry, vouchers: retry.licenses.filter((license) => license.licenseType === "temporary"), permanentLicense: retry.licenses.find((license) => license.licenseType === "permanent") ?? null, paymentUrl: paymentUrl(paymentLinkToken), deviceClientToken, idempotent: true };
         }
       }
       throw error;

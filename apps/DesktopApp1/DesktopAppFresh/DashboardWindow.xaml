@@ -206,6 +206,13 @@
                                 <TextBlock x:Name="PermanentLicenseStatusText" Text="Checking" Grid.Column="1" FontFamily="{StaticResource BodyFont}" FontSize="11" Foreground="{StaticResource MutedBrush}"/>
                             </Grid>
 
+                            <Button x:Name="RefreshDashboardStatusBtn"
+                                    Style="{StaticResource DashboardButton}"
+                                    Height="32"
+                                    Margin="0,0,0,8"
+                                    Content="Refresh status"
+                                    Click="RefreshDashboardStatusBtn_Click"/>
+
                             <Button x:Name="OpenPermanentPaymentBtn"
                                     Style="{StaticResource DashboardButton}"
                                     Height="40"

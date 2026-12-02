@@ -24,9 +24,12 @@ namespace DesktopAppFresh
         private bool _lockWindowShown;
         private bool _cancellationRequestInProgress;
         private bool _connectivityCheckInProgress;
+        private bool _dashboardLoadInProgress;
+        private DateTime _lastDashboardRefreshUtc = DateTime.MinValue;
         private Stopwatch? _countdownStopwatch;
         private long _initialCountdownSeconds;
         private decimal? _permanentPaymentBalance;
+        private bool _permanentPaymentBalanceIsEstimate = true;
 
         public DashboardWindow(string? deviceId = null, string? contractId = null)
         {
@@ -149,6 +152,12 @@ namespace DesktopAppFresh
         private async void ConnectivityTimer_Tick(object? sender, EventArgs e)
         {
             await RefreshConnectivityAsync();
+            if (NetworkInterface.GetIsNetworkAvailable()
+                && DateTime.UtcNow - _lastDashboardRefreshUtc >= TimeSpan.FromMinutes(1))
+            {
+                await LoadDashboardAsync();
+            }
+
             if (LocalAccessPolicy.ShouldOpenLockScreen(_deviceId, _contractId, AntiTamperingService.GetTrustedUtcNow()))
             {
                 AppNavigator.Instance.ShowLock(_deviceId, _contractId);
@@ -313,6 +322,29 @@ namespace DesktopAppFresh
 
         private async Task LoadDashboardAsync()
         {
+            if (_dashboardLoadInProgress)
+            {
+                return;
+            }
+
+            _dashboardLoadInProgress = true;
+            RefreshDashboardStatusBtn.IsEnabled = false;
+            RefreshDashboardStatusBtn.Content = "Refreshing...";
+            try
+            {
+                await LoadDashboardCoreAsync();
+            }
+            finally
+            {
+                _lastDashboardRefreshUtc = DateTime.UtcNow;
+                _dashboardLoadInProgress = false;
+                RefreshDashboardStatusBtn.IsEnabled = true;
+                RefreshDashboardStatusBtn.Content = "Refresh status";
+            }
+        }
+
+        private async Task LoadDashboardCoreAsync()
+        {
             var snapshot = AuthService.GetRegistrationSnapshot();
             if (snapshot != null)
             {
@@ -325,31 +357,42 @@ namespace DesktopAppFresh
                 StatusText.Text = "Connecting to backend...";
                 LicenseStatusData? licenseStatus = null;
 
-                if (!string.IsNullOrWhiteSpace(_contractId))
+                if (!string.IsNullOrWhiteSpace(AuthService.DeviceClientToken))
                 {
-                    try
+                    var deviceStatus = await _apiClient.GetDeviceDashboardStatusAsync();
+                    if (deviceStatus.Contract.RemainingBalance.HasValue)
                     {
-                        var contract = await _apiClient.GetContractAsync(_contractId);
-                        if (contract.RemainingBalance.HasValue)
-                        {
-                            SetPermanentPaymentAmount(contract.RemainingBalance.Value, contract.Currency, isEstimate: false);
-                        }
+                        SetPermanentPaymentAmount(deviceStatus.Contract.RemainingBalance.Value, deviceStatus.Contract.Currency, isEstimate: false);
                     }
-                    catch
-                    {
-                        // The locally saved contract amounts are shown as an estimate
-                        // when current server balance cannot be retrieved.
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(_deviceId))
-                {
-                    licenseStatus = await FetchLicenseStatusAsync(_deviceId);
+                    licenseStatus = deviceStatus.LicenseStatus;
                 }
                 else
                 {
-                    StatusText.Text = "Device context is missing. Dashboard cannot load backend license status.";
-                    return;
+                    if (!string.IsNullOrWhiteSpace(_contractId))
+                    {
+                        try
+                        {
+                            var contract = await _apiClient.GetContractAsync(_contractId);
+                            if (contract.RemainingBalance.HasValue)
+                            {
+                                SetPermanentPaymentAmount(contract.RemainingBalance.Value, contract.Currency, isEstimate: false);
+                            }
+                        }
+                        catch
+                        {
+                            // Show the saved amount as an estimate when dealer authentication is unavailable.
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(_deviceId))
+                    {
+                        licenseStatus = await FetchLicenseStatusAsync(_deviceId);
+                    }
+                    else
+                    {
+                        StatusText.Text = "Device context is missing. Dashboard cannot load backend license status.";
+                        return;
+                    }
                 }
 
                 if (licenseStatus != null)
@@ -372,14 +415,14 @@ namespace DesktopAppFresh
                 else if (snapshot != null)
                 {
                     var cachedLicense = LicenseCache.FindLatestActiveLicense(_deviceId!, _contractId);
-                    if (cachedLicense != null)
+                    if (cachedLicense != null && IsUsableCachedLicense(cachedLicense))
                     {
                         UpdateLicenseUi(new LicenseStatusData { UnlockAllowed = true, License = cachedLicense });
-                        StatusText.Text = "Using cached license data because live backend license data is unavailable.";
+                        MarkLicenseDataAsCached();
                     }
                     else
                     {
-                        StatusText.Text = "Using the saved registration snapshot because live backend license data is unavailable.";
+                        MarkLiveStatusUnavailable();
                     }
                 }
                 else
@@ -387,27 +430,94 @@ namespace DesktopAppFresh
                     StatusText.Text = "No backend license status returned.";
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 var cachedLicense = !string.IsNullOrWhiteSpace(_deviceId)
                     ? LicenseCache.FindLatestActiveLicense(_deviceId, _contractId)
                     : null;
 
-                if (cachedLicense != null)
+                if (cachedLicense != null && IsUsableCachedLicense(cachedLicense))
                 {
                     UpdateLicenseUi(new LicenseStatusData { UnlockAllowed = true, License = cachedLicense });
-                    StatusText.Text = "Offline mode: using cached license data for permanent/temporary unlock display.";
+                    MarkLicenseDataAsCached();
                     return;
                 }
 
                 if (snapshot != null)
                 {
-                    StatusText.Text = "Offline mode: showing the locally saved registration details.";
+                    MarkLiveStatusUnavailable(ex.Message);
                     return;
                 }
 
-                StatusText.Text = "Unable to load dashboard. Please check your network or try again.";
+                StatusText.Text = $"Unable to refresh online status: {LimitStatusMessage(ex.Message)}";
             }
+        }
+
+        private void MarkLicenseDataAsCached()
+        {
+            PermanentLicenseAvailabilityText.Text = "Cached";
+            PermanentLicenseStatusText.Text = "Not checked online";
+            StatusText.Text = "This is saved license data, not a current Render status. Click Refresh status to check payment and license information.";
+        }
+
+        private static string LimitStatusMessage(string message)
+        {
+            const int maxLength = 210;
+            return string.IsNullOrWhiteSpace(message)
+                ? "The server did not return a status. Try again or contact support."
+                : message.Length <= maxLength ? message : message.Substring(0, maxLength) + "…";
+        }
+
+        private void MarkLiveStatusUnavailable(string? onlineError = null)
+        {
+            PermanentLicenseAvailabilityText.Text = "Check required";
+            PermanentLicenseStatusText.Text = "Current status unavailable";
+            PermanentLicensePanel.Visibility = Visibility.Collapsed;
+            VerifyPermanentBtn.Visibility = Visibility.Collapsed;
+            VerifyLicenseBtn.Visibility = Visibility.Collapsed;
+            VerifyStatusText.Text = string.Empty;
+            LicenseKeyBox.Text = string.Empty;
+            var hasSavedPaymentLink = !string.IsNullOrWhiteSpace(AuthService.GetRegistrationSnapshot()?.PaymentUrl);
+            var paymentConfirmedComplete = _permanentPaymentBalance == 0m && !_permanentPaymentBalanceIsEstimate;
+            OpenPermanentPaymentBtn.Visibility = hasSavedPaymentLink && !paymentConfirmedComplete
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (!string.IsNullOrWhiteSpace(onlineError))
+            {
+                StatusText.Text = $"Internet time sync can work while account status sync fails. Online refresh failed: {LimitStatusMessage(onlineError)}";
+            }
+            else
+            {
+                StatusText.Text = paymentConfirmedComplete
+                    ? "The server confirms the contract balance is paid, but license status could not be refreshed. No additional payment is needed; click Refresh status to check delivery."
+                    : "Project X could not refresh payment or license status. The displayed price may be an estimate; verify account access and retry before paying.";
+            }
+        }
+
+        private bool IsUsableCachedLicense(LicenseData license)
+        {
+            if (string.IsNullOrWhiteSpace(_deviceId)
+                || string.IsNullOrWhiteSpace(_contractId)
+                || string.IsNullOrWhiteSpace(license.LicenseKey)
+                || !license.SignedPayload.HasValue
+                || string.IsNullOrWhiteSpace(license.Signature)
+                || !LicenseCache.LicenseKeyMatchesSignedPayload(license, license.LicenseKey))
+            {
+                return false;
+            }
+
+            var verification = LicenseVerifier.Verify(
+                license.SignedPayload.Value,
+                license.Signature,
+                _deviceId,
+                _contractId,
+                trustedNowUtc: AntiTamperingService.GetTrustedUtcNow());
+            return verification.Valid;
+        }
+
+        private async void RefreshDashboardStatusBtn_Click(object sender, RoutedEventArgs e)
+        {
+            await LoadDashboardAsync();
         }
 
         private async Task<LicenseStatusData?> FetchLicenseStatusAsync(string deviceId)
@@ -611,6 +721,7 @@ namespace DesktopAppFresh
         private void SetPermanentPaymentAmount(decimal amount, string? currency, bool isEstimate)
         {
             _permanentPaymentBalance = Math.Max(0m, amount);
+            _permanentPaymentBalanceIsEstimate = isEstimate;
             var currencyCode = string.IsNullOrWhiteSpace(currency) ? "GHS" : currency;
             if (_permanentPaymentBalance.Value == 0m)
             {

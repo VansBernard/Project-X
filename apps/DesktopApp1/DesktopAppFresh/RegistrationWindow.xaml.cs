@@ -157,7 +157,8 @@ namespace DesktopAppFresh
                     contract.InstallmentAmount ?? decimal.Parse(InstallmentAmountTextBox.Text.Trim(), CultureInfo.InvariantCulture),
                     contract.InstallmentCount ?? int.Parse(InstallmentCountTextBox.Text.Trim(), CultureInfo.InvariantCulture),
                     contract.FirstDueDate ?? FirstDueDatePicker.SelectedDate?.Date,
-                    registration.PaymentUrl);
+                    registration.PaymentUrl,
+                    registration.DeviceClientToken);
 
                 RegisterBtnText.Text = "COMPLETE";
                 RegisterBtn.Background = new SolidColorBrush(Color.FromRgb(58, 87, 65));

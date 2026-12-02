@@ -237,6 +237,51 @@ namespace DesktopAppFresh
             return await GetAsync<LicenseStatusData>($"/devices/{Uri.EscapeDataString(deviceId)}/license");
         }
 
+        public async Task<DeviceDashboardStatusData> GetDeviceDashboardStatusAsync()
+        {
+            if (string.IsNullOrWhiteSpace(AuthService.DeviceClientToken))
+            {
+                if (!AuthService.HasAccessToken && !AuthService.HasRefreshToken)
+                    throw new InvalidOperationException("This registration needs a one-time dealer-authorized status setup. Its saved dealer session is unavailable; contact your dealer or Project X support.");
+
+                try
+                {
+                    var enrollment = await PostAsync<DeviceClientCredentialData>("/device-client/enroll", new
+                    {
+                        deviceId = AuthService.DeviceId,
+                        contractId = AuthService.ContractId
+                    });
+                    if (string.IsNullOrWhiteSpace(enrollment.DeviceClientToken))
+                        throw new InvalidOperationException("The server did not return a device status credential.");
+                    AuthService.SetDeviceClientToken(enrollment.DeviceClientToken);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException($"Online status setup failed: {SummarizeApiFailure(ex.Message)}");
+                }
+            }
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/device-client/status");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", AuthService.DeviceClientToken);
+            using var response = await _httpClient.SendAsync(request);
+            return await ParseApiResponseAsync<DeviceDashboardStatusData>(response);
+        }
+
+        private static string SummarizeApiFailure(string message)
+        {
+            if (message.Contains("NotFound", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("404", StringComparison.OrdinalIgnoreCase))
+                return "the connected API does not have the device-status update yet. Deploy the API and database migration, then retry.";
+            if (message.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("401", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("expired", StringComparison.OrdinalIgnoreCase))
+                return "the saved dealer authorization has expired. A dealer must authorize this device once before status can sync.";
+            if (message.Contains("Forbidden", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("403", StringComparison.OrdinalIgnoreCase))
+                return "the signed-in dealer account does not have permission to enroll this device.";
+            return message.Length > 220 ? message.Substring(0, 220) : message;
+        }
+
         public async Task<LicenseVerificationResult> VerifyLicenseAsync(string licenseKey, string deviceId, string contractId)
         {
             return await PostAsync<LicenseVerificationResult>("/licenses/verify", new { licenseKey, deviceId, contractId });
@@ -392,7 +437,19 @@ namespace DesktopAppFresh
         public List<LicenseData> Vouchers { get; set; } = new List<LicenseData>();
         public LicenseData? PermanentLicense { get; set; }
         public string PaymentUrl { get; set; } = string.Empty;
+        public string? DeviceClientToken { get; set; }
         public bool Idempotent { get; set; }
+    }
+
+    public sealed class DeviceDashboardStatusData
+    {
+        public ContractData Contract { get; set; } = new ContractData();
+        public LicenseStatusData LicenseStatus { get; set; } = new LicenseStatusData();
+    }
+
+    public sealed class DeviceClientCredentialData
+    {
+        public string DeviceClientToken { get; set; } = string.Empty;
     }
 
     public sealed class LicenseStatusData
