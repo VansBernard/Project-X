@@ -45,8 +45,8 @@ export function createApp() {
   });
 
   app.use("/api/v1/auth", authRouter);
-  app.use("/api/v1", dashboardRouter);
   app.use("/api/v1", deviceClientRouter);
+  app.use("/api/v1", dashboardRouter);
   app.use("/api/v1", contractManagementRouter);
   app.use("/api/v1", customerManagementRouter);
   app.use("/api/v1", dealerManagementRouter);
